@@ -191,3 +191,7 @@ Anyone who reaches the server can start terminals, so:
 Everything CLIDA stores is in `~/.clida`: settings, its own keyboard shortcuts, titles, folders, notes, which chat has which worktree, the chat index and the search index (caches, safe to delete), uploads and the server log. The worktrees themselves live in their repositories, in `.claude/worktrees/` (before, next to them in `<repo>.worktrees/`, where older ones stay). A fork is a new transcript in `~/.claude/projects/` next to its original, with a copy of the original's file backups in `~/.claude/file-history/`. Shortcuts for the CLI are saved in its own `~/.claude/keybindings.json`. A file that cannot be read is moved aside as `<name>.corrupt-<time>` instead of being overwritten.
 
 `CLIDA_PORT`, `CLIDA_HOME` and `CLIDA_CLAUDE` (path to the CLI) change the port and paths.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The frontend libraries in `node_modules` keep their own licenses: MIT (xterm.js, marked), BSD-3-Clause (highlight.js) and MPL-2.0 or Apache-2.0 (DOMPurify).
