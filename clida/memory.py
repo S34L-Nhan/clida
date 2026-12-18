@@ -14,7 +14,6 @@ such ids to their key, for the next start and for the hook. A fork gets a copy o
 """
 
 import datetime
-import json
 import os
 import re
 import shlex
@@ -105,8 +104,9 @@ class Memory:
             return {"path": str(path), "text": None, "mtime": None, "truncated": False}
         return {"path": str(path), "text": text[:TEXT_MAX], "mtime": mtime, "truncated": len(text) > TEXT_MAX}
 
-    def cli_args(self, session_id: str, since: float) -> list:
-        """What a CLI that starts now on session_id gets for the working state (see the module)."""
+    def cli_args(self, session_id: str, since: float) -> tuple:
+        """What a CLI that starts now on session_id gets for the working state (see the module): its
+        arguments, and its settings, which go into the CLI's one --settings (see Terminals.start)."""
         key = self.key_for(session_id)
         path = str(DIR / f"{key}.md")
         hook = " ".join(shlex.quote(part) for part in
@@ -116,8 +116,7 @@ class Memory:
             # "//" starts an absolute path in a rule; Edit covers Write too.
             "permissions": {"allow": [f"Read(/{path})", f"Edit(/{path})"]},
         }
-        return ["--append-system-prompt", system_prompt(path),
-                "--settings", json.dumps(settings, ensure_ascii=False, separators=(",", ":"))]
+        return ["--append-system-prompt", system_prompt(path)], settings
 
 
 def system_prompt(path: str) -> str:

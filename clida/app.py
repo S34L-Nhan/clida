@@ -997,11 +997,11 @@ class Desk:
 
     # -- working state (Claude's own, kept through compactions; see memory.py) ----------------
 
-    def _cli_extra(self, session_id: str) -> list:
-        """The arguments a CLI that starts now gets beyond CLIDA's own: those of the working state,
-        unless it is switched off."""
+    def _cli_extra(self, session_id: str) -> tuple:
+        """The arguments and settings a CLI that starts now gets beyond CLIDA's own: those of the
+        working state, unless it is switched off."""
         if self.settings.snapshot()["workingState"] != "on":
-            return []
+            return [], {}
         return self.memory.cli_args(session_id, time.time())
 
     def memory_of(self, session_id: str) -> dict:

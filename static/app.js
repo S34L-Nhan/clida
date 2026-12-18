@@ -3418,8 +3418,8 @@ function changesKey(ev) {
 
 // ---- attachments --------------------------------------------------------------------------
 // A browser never tells where a dropped or picked file lives on disk. So these files are copied
-// into the session's upload folder (the CLI may read it via --add-dir) and that path is pasted,
-// just as a terminal pastes a dragged file's path. Ctrl+V needs none of this: on an empty paste
+// into the session's upload folder (one of the CLI's working directories, so Claude reads them
+// without asking) and that path is pasted, just as a terminal pastes a dragged file's path. Ctrl+V needs none of this: on an empty paste
 // the CLI reads the clipboard itself, original paths included. A dropped folder is not copied:
 // the server finds it by name and contents (see clida/locate.py), and its real path is pasted.
 

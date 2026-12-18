@@ -2,6 +2,7 @@
 
 import collections
 import fcntl
+import json
 import os
 import sys
 import pty
@@ -33,6 +34,19 @@ def child_env() -> dict:
     env.update(TERM="xterm-256color", COLORTERM="truecolor")
     env.setdefault("LANG", "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8")  # macOS has no C.UTF-8
     return env
+
+
+def merge_settings(base: dict, more: dict) -> dict:
+    """base with more's keys in it: objects merged, lists joined, anything else from more."""
+    out = dict(base)
+    for key, value in more.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = merge_settings(out[key], value)
+        elif isinstance(value, list) and isinstance(out.get(key), list):
+            out[key] = out[key] + value
+        else:
+            out[key] = value
+    return out
 
 
 class _Viewer:
@@ -100,7 +114,7 @@ class Terminal:
         # old chat must still open (and resume) on its own.
         self.id = str(uuid.uuid4())   # key for tabs and websockets
         self.session_id = session_id  # follows /clear and /resume inside the CLI
-        self.uploads = uploads        # the folder passed with --add-dir
+        self.uploads = uploads        # the folder the CLI gets as a working directory, for dropped files
         self.argv = argv              # what the CLI was started with
         self.compacting = None        # the compaction CLIDA runs in it (see Desk.compact), or its outcome
         self.cwd = cwd
@@ -240,7 +254,8 @@ class Terminals:
 
     def start(self, cwd: str, resume: str = None, name: str = None, session_id: str = None, extra=None) -> Terminal:
         """Run the CLI in cwd: resuming a chat, or a new one (under session_id, if given).
-        extra(session_id) gives more arguments for a CLI that starts now (see memory.cli_args)."""
+        extra(session_id) gives more arguments and settings for a CLI that starts now, as
+        (args, settings) (see memory.cli_args): the CLI takes one --settings only."""
         with self._lock:
             if resume:
                 for current in self._by_id.values():
@@ -251,12 +266,17 @@ class Terminals:
             else:
                 session_id = session_id or str(uuid.uuid4())
                 argv = ["--session-id", session_id] + (["--name", name] if name else [])
-            # The CLI only reads pasted file paths inside its directories; this one gets the uploads.
+            # Claude reads dropped files without asking only inside its working directories, so the
+            # uploads folder is one. Not by --add-dir: the CLI asks for each new session whether to
+            # trust a folder added so (2.1.352: "Adding a new directory"); from --settings it does not.
             uploads = UPLOADS / session_id
             uploads.mkdir(mode=0o700, parents=True, exist_ok=True)
-            argv += ["--add-dir", str(uploads)]
+            settings = {"permissions": {"additionalDirectories": [str(uploads)]}}
             if extra:
-                argv += extra(session_id)
+                more, more_settings = extra(session_id)
+                argv += more
+                settings = merge_settings(settings, more_settings)
+            argv += ["--settings", json.dumps(settings, ensure_ascii=False, separators=(",", ":"))]
             term = Terminal(self.claude, cwd, session_id, argv, uploads)
             self._by_id[term.id] = term
             return term
