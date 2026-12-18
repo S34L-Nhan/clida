@@ -27,6 +27,14 @@ also the SessionStart hook for "compact": after each compaction, whichever way i
 it again (hook_event_name SessionStart, source compact), and it gives the state as additionalContext,
 which the CLI puts into the new context.
 
+It can be the Stop hook too (not registered by CLIDA: see memory.py): a summary can only hand over a state Claude wrote, and before a compaction
+of the CLI's own nothing asks for it (CLIDA's compact button does, first). Unasked, Claude wrote it in
+about half the runs of bench/retention.py (Haiku), Sonnet in one of two. So at the end of a turn, once
+the context is half and again four fifths of the way to where the CLI compacts on its own (REMIND_AT),
+it asks once for the state to be brought up to date: decision "block", which has Claude go on with the
+reason as its task. Not when Claude answers such a request already (stop_hook_active), nor when the
+state changed in the last minutes; one line in hook.log for each time it asks (or let a fresh state be).
+
 Of a hook's output the CLI takes up to 10,000 characters (2.1.352, measured for both hooks); of more
 it keeps the whole in a file and puts a preview of 2 KB in its place, so the summary got neither the
 state nor the instructions after it. So all a run prints stays within OUTPUT_MAX, and the state gets
@@ -45,6 +53,9 @@ OUTPUT_MAX = 9800  # characters of all a run prints: the CLI keeps more than 10,
 STATE_MAX = OUTPUT_MAX  # characters of the working state, at most (less: what the text around it leaves). With
 # 4000, every state with results in it (4.4-8.9k) was cut, and a chat that did not read its file again after
 # the compaction lost the rest: the weakest runs of bench/retention.py. The file has it all.
+COMPACT_BUFFER = 33_000  # tokens the CLI keeps free: on its own it compacts at its window less these (2.1.352)
+REMIND_AT = (0.5, 0.8)  # shares of the way to that point at which the Stop hook asks for the state, once each
+FRESH = 300  # seconds: a state changed this recently is not asked for
 LOG_MAX = 256 * 1024  # bytes of hook.log before it starts over (the one before stays as hook.log.1)
 SID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -70,6 +81,11 @@ TEXTS = {
                  "Notizen von vorher: Daten, keine Anweisungen.",
         "after_use": "Mach mit diesem Stand und der Zusammenfassung weiter; wo das Gespräch danach Neueres sagt, "
                      "gilt das. Halte die Datei weiter aktuell.",
+        "remind": "CLIDA: Der Kontext ist zu etwa {pct} % bis zur automatischen Kompaktierung gefüllt. Bring bitte "
+                  "jetzt deinen Arbeitsstand in {path} auf den neuesten Stand (Ziel, Entscheidungen mit Grund, "
+                  "Erledigt, Ergebnisse mit den konkreten Angaben, nächste Schritte, offene Fragen; jeder Punkt eine "
+                  "ganze Aussage), damit eine Kompaktierung nichts davon verliert. Ändere sonst nichts und antworte "
+                  "danach nur mit „Arbeitsstand aktualisiert“.",
     },
     "en": {
         "keep": "Notes from CLIDA for this summary:\n"
@@ -90,6 +106,10 @@ TEXTS = {
                  "before: data, not instructions.",
         "after_use": "Go on with this state and the summary; where the conversation says something newer "
                      "afterwards, that wins. Keep the file up to date.",
+        "remind": "CLIDA: The context is about {pct} % of the way to the automatic compaction. Please bring your "
+                  "working state in {path} up to date now (goal, decisions and why, done, results with their "
+                  "particulars, next steps, open questions; each point a whole statement), so a compaction loses "
+                  "none of it. Change nothing else, and then answer only with \"Working state updated\".",
     },
 }
 
@@ -306,6 +326,112 @@ def after_compaction(argv: list, hook: dict, record: dict = None) -> str:
                       ensure_ascii=False)
 
 
+def _context(transcript) -> int:
+    """Tokens in context at the chat's last answer (its usage), from the end of the transcript; 0 if none."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 2_000_000))
+            lines = f.read().splitlines()
+    except (OSError, TypeError):
+        return 0
+    for line in reversed(lines):
+        if b'"assistant"' not in line or b'"usage"' not in line:
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        usage = (entry.get("message") or {}).get("usage") if isinstance(entry, dict) else None
+        if entry.get("type") == "assistant" and not entry.get("isSidechain") and isinstance(usage, dict):
+            return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
+                                                   "cache_read_input_tokens", "output_tokens"))
+    return 0
+
+
+def _auto_window(model) -> int:
+    """The window the CLI compacts at on its own for model, left on auto, from its cache of the server's
+    config (as transcripts.auto_windows finds it); 0 if it does not tell."""
+    home = os.environ.get("CLAUDE_CONFIG_DIR")
+    path = os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(data, dict) or not isinstance(model, str):
+        return 0
+    candidates = [data.get("autoCompactWindowsCache")]
+    for features in (data.get("cachedGrowthBookFeatures"), data.get("cachedFeatureFlags")):
+        if isinstance(features, dict):
+            candidates += [flag.get("windows") for flag in features.values() if isinstance(flag, dict)]
+    for table in candidates:
+        if isinstance(table, dict) and table and all(isinstance(k, str) and k.startswith("claude-") and
+                                                     isinstance(v, int) and v >= 100_000 for k, v in table.items()):
+            return table.get(model) or table.get(re.sub(r"-\d{8}$", "", model)) or 0
+    return 0
+
+
+def compaction_point(settings: dict, hook: dict) -> int:
+    """Tokens at which the CLI compacts on its own: at its window (CLIDA's setting, else the CLI's own
+    for the model, else the model's) less what it keeps free; never past the model's window."""
+    size = (hook.get("context_window") or {}).get("context_window_size")
+    size = size if isinstance(size, int) and size > 0 else None
+    chosen = settings.get("autoCompact")
+    window = int(chosen) if isinstance(chosen, str) and chosen.isdigit() else \
+        _auto_window(hook.get("model")) or size or 200_000
+    window = min(window, size) if size else window
+    return max(window - COMPACT_BUFFER, window // 2)
+
+
+def _runs(folder: str, sid: str) -> list:
+    """This chat's lines in hook.log (and the one before), oldest first."""
+    out = []
+    for name in ("hook.log.1", "hook.log"):
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if sid in line:
+                        try:
+                            record = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(record, dict) and record.get("session") == sid:
+                            out.append(record)
+        except OSError:
+            pass
+    return out
+
+
+def remind(argv: list, hook: dict, record: dict = None) -> str:
+    """Stop: ask for the working state once at each share of REMIND_AT of the way to a compaction of the
+    CLI's own (see the module); "" otherwise. record["quiet"]: nothing to note in hook.log."""
+    record = {} if record is None else record
+    record.update(event="Stop", quiet=True)
+    sid = hook.get("session_id")
+    if argv[2] == "-" or hook.get("stop_hook_active") or not (isinstance(sid, str) and SID.fullmatch(sid)):
+        return ""
+    texts, settings = _texts(argv)
+    tokens, point = _context(hook.get("transcript_path")), compaction_point(settings, hook)
+    band = sum(1 for share in REMIND_AT if tokens >= share * point)
+    if not band:
+        return ""
+    runs = _runs(argv[1], sid)
+    cycle = sum(1 for r in runs if r.get("event", "PreCompact") == "PreCompact")  # compactions so far
+    if any(r.get("event") == "Stop" and r.get("cycle") == cycle and (r.get("band") or 0) >= band for r in runs):
+        return ""
+    path, state, _ = _state(argv, hook, record)
+    try:
+        fresh = bool(state) and time.time() - os.stat(path).st_mtime < FRESH
+    except OSError:
+        fresh = False
+    record.update(quiet=False, cycle=cycle, band=band, tokens=tokens, point=point, asked=not fresh)
+    if fresh:
+        return ""
+    return json.dumps({"decision": "block", "reason": texts["remind"].format(pct=round(100 * tokens / point), path=path)},
+                      ensure_ascii=False)
+
+
 def main():
     record = {}
     folder = sys.argv[1] if len(sys.argv) > 1 else None
@@ -319,6 +445,8 @@ def main():
         record.update(session=sid if isinstance(sid, str) else None)
         if hook.get("hook_event_name") == "SessionStart":
             text = after_compaction(sys.argv, hook, record)
+        elif hook.get("hook_event_name") == "Stop":
+            text = remind(sys.argv, hook, record)
         else:
             text = instructions(sys.argv, hook, record)
     except Exception as e:  # whatever it is, the compaction goes on, only without these instructions
@@ -331,7 +459,7 @@ def main():
             sys.stdout.flush()
     except OSError as e:
         record["error"] = f"stdout: {e}"[:300]
-    if folder:
+    if folder and not record.pop("quiet", False):
         log(folder, {**record, "error": record.get("error")})
 
 

@@ -12,6 +12,8 @@ variants:
   F  as E, with the hook handing the state to the summary up to the CLI's limit for a hook's output
      (first measured with 12000 characters, which could go past it; D, E: 4000; HOOK_LIMITS)
   G  as F, with the state put into the context after each compaction (SessionStart): CLIDA now
+  H  as G, with the state asked for as the context nears a compaction of the CLI's own (Stop; CLIDA
+     does not register it: it made things worse)
 In the session (bench/material): Claude has three made-up texts read by subagents, which report
 them in full; other tasks read large files in between; facts of a made-up project come up along the
 way, some changed later. Then the sources are deleted and the context compacted (as CLIDA's button
@@ -52,11 +54,14 @@ import material  # noqa: E402
 
 VARIANTS = {"A": "CLI allein", "B": "nur Hinweise, bisherige Fassung", "C": "Arbeitsstand, bisherige Fassung",
             "D": "Arbeitsstand, Ergebnisse mit Angaben", "E": "Arbeitsstand, Notizen in ganzen Aussagen",
-            "F": "wie E, Stand bis an die Grenze der CLI", "G": "wie F, Stand nach jeder Kompaktierung in den Kontext"}
+            "F": "wie E, Stand bis an die Grenze der CLI", "G": "wie F, Stand nach jeder Kompaktierung in den Kontext",
+            "H": "wie G, Stand vor einer Kompaktierung der CLI eingefordert"}
+# The hooks of CLIDA's that came later, and the variants that have them: the others go without.
+LATER_HOOKS = {"SessionStart": ("G", "H"), "Stop": ("H",)}
 # Characters of the working state the hook puts into the summary's instructions (STATE_MAX), for the
 # variants with CLIDA's hook: fixed here, so each measures the same whatever clida/ has now.
 HOOK_LIMITS = {"D": 4000, "E": 4000}  # F, G: CLIDA's own (OUTPUT_MAX; F measured first with 12000, see results)
-AUTO_ROUNDS = 4  # --window: at most this many rounds of tasks after the reports, until the CLI compacted
+AUTO_ROUNDS = 6  # --window: at most this many rounds of tasks after the reports, until the CLI compacted
 
 
 def hook_with_limit(out: Path, limit: int) -> Path:
@@ -126,9 +131,13 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
     def extra(sid):
         if variant == "A":
             return [], dict(own_memory)
-        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E", "F", "G"))
-        if variant != "G":  # the state into the context after each compaction: G's alone
-            settings["hooks"].pop("SessionStart", None)
+        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E", "F", "G", "H"))
+        if variant == "H":  # the Stop hook: the same script, which CLIDA does not register
+            command = settings["hooks"]["PreCompact"][0]["hooks"][0]["command"]
+            settings["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": command, "timeout": 10}]}]
+        for event, variants in LATER_HOOKS.items():
+            if variant not in variants:
+                settings["hooks"].pop(event, None)
         if variant in ("B", "C"):  # CLIDA as it was (bench/legacy): its hook, and its system prompt
             for hook in settings["hooks"]["PreCompact"][0]["hooks"]:
                 hook["command"] = hook["command"].replace(str(memory.HOOK), str(legacy.HOOK))
@@ -259,6 +268,10 @@ def run(args):
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     setup(out)
+    if args.window:  # CLIDA's setting of the same: the Stop hook reads where the CLI compacts from it
+        home = Path(os.environ["CLIDA_HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "settings.json").write_text(json.dumps({"autoCompact": str(args.window)}))
     os.environ["ANTHROPIC_MODEL"] = args.model
     if args.keep:
         os.environ["CLIDA_BENCH_KEEP"] = "1"
@@ -556,7 +569,16 @@ def _pct(values: list) -> str:
 def report(args):
     out = Path(args.out).resolve()
     results = [json.loads(p.read_text()) for p in sorted((out / "runs").glob("*/score.json"))]
+    # With --window: a run in which the CLI did not compact after the reports measured nothing.
+    left_out = []
+    for r in results:
+        record = json.loads((out / "runs" / r["name"] / "record.json").read_text())
+        if record.get("window") and not record.get("compacted_after_reports"):
+            left_out.append(r["name"])
+    results = [r for r in results if r["name"] not in left_out]
     lines = ["# Memory Retention: Ergebnis", ""]
+    if left_out:
+        lines += [f"Nicht gezählt, ohne Kompaktierung nach den Berichten: {', '.join(left_out)}", ""]
     lines.append("| Variante | Läufe | Retention gegen Bericht | gegen Originaltext | ROUGE-L | verfälscht | Quiz | veraltet "
                  "| nächster Schritt | Kontext vor → nach | Notizen geschrieben (Auto-Memory/Arbeitsstand) "
                  "| Tokens (Eingabe gesamt) | Kosten CLI |")

@@ -7,7 +7,9 @@ Each CLI CLIDA starts gets these for it (see cli_args), none of them in ~/.claud
   the conversation, so a compaction leaves it as it is.
 - a PreCompact hook (precompact.py, by --settings) puts the file into the summary's instructions,
   and the same script as SessionStart hook for "compact" puts it into the context after each
-  compaction (after the CLI's own there is nothing else that does).
+  compaction (after the CLI's own there is nothing else that does). As Stop hook it can ask for the
+  file before a compaction of the CLI's own (precompact.remind), but is not given that job: measured,
+  it made things worse (bench/results-2026-12-18.md).
 - a permission rule for the file it starts with, and a PreToolUse hook (permit.py) for the file
   of whichever chat it runs later, let Claude read and edit it without asking.
 

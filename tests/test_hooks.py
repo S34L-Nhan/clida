@@ -168,6 +168,73 @@ class AfterCompaction(unittest.TestCase):
         self.assertEqual(run(hook_command(self.m, self.chat, event="SessionStart"), self.payload()), (0, ""))
 
 
+class BeforeACompactionOfItsOwn(unittest.TestCase):
+    """Stop: before the CLI compacts on its own, no button asks for the state first, and unasked Claude
+    wrote it in about half the runs (bench/results-2026-12-18.md). So once the context is half and four
+    fifths of the way there, it asks once each; with "autoCompact" 100000 that is at 67,000 tokens."""
+
+    def setUp(self):
+        S.reset()
+        settings.SETTINGS_FILE.write_text(json.dumps({"autoCompact": "100000"}))
+        self.m = memory.Memory()
+        self.chat = S.sid()
+        self.path = S.state(self.chat, "- Ziel: Login\n")
+        old = time.time() - 3600
+        os.utime(self.path, (old, old))
+
+    def at(self, tokens, active=False):
+        u, a = S.sid(), S.sid()
+        S.write(self.chat, [S.snapshot(self.chat), S.user(u, "weiter"), S.assistant(a, "ok", parent=u, context=tokens - 10)])
+        code, out = run(hook_command(self.m, self.chat),  # the same script; CLIDA does not register it (bench H does)
+                        {"session_id": self.chat, "transcript_path": S.path_of(self.chat), "hook_event_name": "Stop",
+                         "stop_hook_active": active, "model": "claude-opus-5-5",
+                         "context_window": {"context_window_size": 1_000_000}})
+        self.assertEqual(code, 0)
+        return json.loads(out) if out else None
+
+    def test_once_at_half_and_four_fifths_of_the_way(self):
+        lines = len(log_lines())
+        self.assertIsNone(self.at(30_000))
+        self.assertEqual(len(log_lines()), lines, "nothing to note at each turn's end")
+        asked = self.at(34_000)
+        self.assertEqual(asked["decision"], "block")
+        self.assertIn(str(self.path), asked["reason"])
+        self.assertIn("51 %", asked["reason"])
+        self.assertIsNone(self.at(40_000), "once for that share")
+        self.assertIsNone(self.at(54_000, active=True), "not while Claude answers it")
+        self.assertEqual(self.at(54_000)["decision"], "block")
+        self.assertIsNone(self.at(60_000))
+        last = log_lines()[-1]
+        self.assertEqual((last["event"], last["cycle"], last["band"], last["asked"], last["point"]), ("Stop", 0, 2, True, 67_000))
+        self.assertEqual(self.m.handovers(self.chat), [], "not a handover")
+
+    def test_again_after_a_compaction(self):
+        self.assertIsNotNone(self.at(40_000))
+        with open(memory.LOG_FILE, "a") as f:
+            f.write(json.dumps({"at": time.time(), "session": self.chat, "key": self.chat, "chars": 14, "cut": False}) + "\n")
+        self.assertIsNotNone(self.at(40_000))
+
+    def test_not_for_a_state_just_written(self):
+        os.utime(self.path)
+        self.assertIsNone(self.at(40_000))
+        self.assertIs(log_lines()[-1]["asked"], False)
+        old = time.time() - 3600
+        os.utime(self.path, (old, old))
+        self.assertIsNone(self.at(45_000), "that share is done")
+
+    def test_not_registered(self):
+        # Measured, a state asked for before compactions of the CLI's own made them keep less
+        # (bench/results-2026-12-18.md): the summary leaves the details to a state that lacks them.
+        self.assertNotIn("Stop", self.m.cli_args(self.chat, time.time(), state=True)[1]["hooks"])
+
+    def test_the_point_of_compaction(self):
+        point = memory.precompact.compaction_point
+        hook = {"model": "claude-opus-5-5", "context_window": {"context_window_size": 1_000_000}}
+        self.assertEqual(point({"autoCompact": "1000000"}, hook), 967_000)
+        self.assertEqual(point({"autoCompact": "1000000"}, {"context_window": {"context_window_size": 200_000}}), 167_000,
+                         "never past the model's window")
+
+
 class Permit(unittest.TestCase):
     def setUp(self):
         S.reset()
