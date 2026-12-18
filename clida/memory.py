@@ -50,6 +50,7 @@ LINKS_FILE = DIR / "links.json"  # session id -> key: the file a /clear went on 
 LOG_FILE = DIR / "hook.log"  # one line per run of the hooks (precompact.log); SessionStart's say so (event)
 HOOK = Path(__file__).resolve().with_name("precompact.py")
 PERMIT = Path(__file__).resolve().with_name("permit.py")
+REPORT_PARTS = 2  # hooks that give the subagents' reports back after a compaction: 10,000 characters each
 TEXT_MAX = 64 * 1024  # what the window gets of a state; the file is Claude's, it may grow past that
 ORPHAN_AGE = 30 * 86400  # seconds a state no chat uses stays (the CLI deletes old transcripts itself)
 SID = precompact.SID
@@ -322,9 +323,12 @@ class Memory:
         allow = {"permissions": {"allow": [f"Read(/{path})", f"Edit(/{path})"]}}
         if not state:
             return [], {**settings, **allow} if named == key else settings
-        # After a compaction, the state into the new context: the same script, told by the CLI's JSON.
-        settings["hooks"]["SessionStart"] = [{"matcher": "compact",
-                                              "hooks": [{"type": "command", "command": compact, "timeout": 10}]}]
+        # After a compaction, the state into the new context: the same script, told by the CLI's JSON;
+        # and the subagents' reports, word for word, in budgets of their own (more hooks).
+        settings["hooks"]["SessionStart"] = [{"matcher": "compact", "hooks": [
+            {"type": "command", "command": compact, "timeout": 10}] + [
+            {"type": "command", "command": f"{compact} reports {i}/{REPORT_PARTS}", "timeout": 10}
+            for i in range(1, REPORT_PARTS + 1)]}]
         return ["--append-system-prompt", system_prompt(path)], {**settings, **allow}
 
 

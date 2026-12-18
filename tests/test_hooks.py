@@ -170,6 +170,106 @@ class AfterCompaction(unittest.TestCase):
         self.assertEqual(run(hook_command(self.m, self.chat, event="SessionStart"), self.payload()), (0, ""))
 
 
+class SubagentReports(unittest.TestCase):
+    """SessionStart for "compact", the hooks after the state's: the subagents' reports word for word.
+    Measured, the summary kept them only as far as it judged them worth it, and a state that took
+    them for not part of the project had them only as received (bench/results-2026-12-18.md)."""
+
+    def setUp(self):
+        S.reset()
+        settings.SETTINGS_FILE.unlink(missing_ok=True)
+        self.m = memory.Memory()
+        self.chat = S.sid()
+
+    def commands(self, state=True):
+        return [h["command"] for h in self.m.cli_args(self.chat, time.time() - 3600, state=state)[1]["hooks"]
+                .get("SessionStart", [{"hooks": []}])[0]["hooks"]][1:]
+
+    def after(self, source="compact"):
+        texts = []
+        for command in self.commands():
+            code, out = run(command, {"session_id": self.chat, "transcript_path": S.path_of(self.chat),
+                                      "hook_event_name": "SessionStart", "source": source})
+            self.assertEqual(code, 0)
+            texts.append(json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else "")
+        return texts
+
+    @staticmethod
+    def agent(uid, what):
+        return S.assistant(uid, "", tools=[{"type": "tool_use", "id": "t" + uid, "name": "Agent",
+                                            "input": {"description": what, "prompt": "Lies und berichte."}}])
+
+    @staticmethod
+    def result(uid, content, toolUseResult, parent=None):
+        entry = S.user(S.sid(), "", parent=parent)
+        entry["message"]["content"] = [{"type": "tool_result", "tool_use_id": "t" + uid, "content": content}]
+        entry["toolUseResult"] = toolUseResult
+        return entry
+
+    def test_each_way_2_1_352_hands_one_back(self):
+        handback = S.user(S.sid(), "Another Claude session sent a message: …")
+        handback["origin"] = {"handback": True, "senderTaskId": "ag1", "handbackToolUseId": "tx",
+                              "handbackReportText": "REPORT-A: Budget 212.000 €"}
+        side = S.user(S.sid(), "…")
+        side.update(isSidechain=True, origin={"handback": True, "senderTaskId": "ag9", "handbackReportText": "SIDE"})
+        S.write(self.chat, [
+            S.snapshot(self.chat), S.user(S.sid(), "los"),
+            self.agent("1", "Bericht zu api.md"),
+            self.result("1", [{"type": "text", "text": "Async agent launched"}], {"status": "async_launched", "agentId": "ag1"}),
+            self.agent("2", "Bericht zu protokoll.md"),
+            self.result("2", [{"type": "text", "text": "This agent's report was delivered to you as a message."}],
+                        {"status": "completed", "handback": "send", "handbackReport": {"text": "REPORT-B: Halle 4", "toolUseId": "ty"}}),
+            handback, side,
+            self.agent("3", "Bericht zu stoerung.md"),
+            self.result("3", [{"type": "text", "text": "REPORT-C: Zander 4.18.2\nagentId: a3\n<usage>tokens: 5</usage>"}],
+                        {"status": "completed"}),
+        ])
+        first, second = self.after()
+        self.assertEqual(first, "", "all of them fit into one: the last part")
+        for text in ("Bericht „Bericht zu api.md“", "REPORT-A: Budget 212.000 €", "Bericht „Bericht zu protokoll.md“",
+                     "REPORT-B: Halle 4", "REPORT-C: Zander 4.18.2"):
+            self.assertIn(text, second)
+        self.assertNotIn("SIDE", second)
+        self.assertNotIn("<usage>", second)
+        self.assertNotIn("delivered to you", second)
+        self.assertLess(second.index("REPORT-B"), second.index("REPORT-A"), "in the order they came")
+        self.assertRegex(second, r"<<<CLIDA-REPORTS-[0-9a-f]{12}\n")
+        last = log_lines()[-1]
+        self.assertEqual((last["event"], last["part"], last["reports"], last["of"]), ("SessionStart", "reports", 3, 3))
+        self.assertEqual(self.m.handovers(self.chat), [], "not a handover")
+
+    def test_the_newest_that_fit(self):
+        entries = [S.snapshot(self.chat), S.user(S.sid(), "los")]
+        for n in range(5):
+            entries += [self.agent(str(n), f"Teil {n}"),
+                        self.result(str(n), [{"type": "text", "text": f"BERICHT-{n} " + "x" * 4000}], {"status": "completed"})]
+        S.write(self.chat, entries)
+        first, second = self.after()
+        for text in (first, second):
+            self.assertLessEqual(len(text), memory.precompact.OUTPUT_MAX, "the CLI takes no more from a hook")
+        self.assertNotIn("BERICHT-0", first + second)
+        self.assertEqual([n for n in range(5) if f"BERICHT-{n}" in first], [1, 2])
+        self.assertEqual([n for n in range(5) if f"BERICHT-{n}" in second], [3, 4])
+        self.assertIn("die neuesten 4 von 5", first)
+        self.assertNotIn("die neuesten", second)
+
+    def test_one_too_long_for_a_part(self):
+        S.write(self.chat, [S.snapshot(self.chat), self.agent("1", "lang"),
+                            self.result("1", [{"type": "text", "text": "ANFANG " + "y" * 30000}], {"status": "completed"})])
+        first, second = self.after()
+        self.assertEqual(first, "")
+        self.assertIn("ANFANG", second)
+        self.assertIn("… (gekürzt)", second)
+        self.assertLessEqual(len(second), memory.precompact.OUTPUT_MAX)
+
+    def test_only_after_a_compaction_and_with_the_working_state(self):
+        S.write(self.chat, [S.snapshot(self.chat), self.agent("1", "a"),
+                            self.result("1", [{"type": "text", "text": "R"}], {"status": "completed"})])
+        self.assertEqual(self.after(source="startup"), ["", ""])
+        self.assertEqual([c.split()[-2:] for c in self.commands()], [["reports", "1/2"], ["reports", "2/2"]])
+        self.assertEqual(self.commands(state=False), [])
+
+
 class BeforeACompactionOfItsOwn(unittest.TestCase):
     """Stop: before the CLI compacts on its own, no button asks for the state first, and unasked Claude
     wrote it in about half the runs (bench/results-2026-12-18.md). So once the context is half and four

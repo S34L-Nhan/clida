@@ -11,9 +11,11 @@ variants:
   E  as D, with the working state's notes as whole statements (clida/memory.py)
   F  as E, with the hook handing the state to the summary up to the CLI's limit for a hook's output
      (first measured with 12000 characters, which could go past it; D, E: 4000; HOOK_LIMITS)
-  G  as F, with the state put into the context after each compaction (SessionStart): CLIDA now
+  G  as F, with the state put into the context after each compaction (SessionStart)
   H  as G, with the state asked for as the context nears a compaction of the CLI's own (Stop; CLIDA
      does not register it: it made things worse)
+  I  as G, with the subagents' reports put back word for word after each compaction (more
+     SessionStart hooks): CLIDA now
 In the session (bench/material): Claude has three made-up texts read by subagents, which report
 them in full; other tasks read large files in between; facts of a made-up project come up along the
 way, some changed later. Then the sources are deleted and the context compacted (as CLIDA's button
@@ -55,9 +57,10 @@ import material  # noqa: E402
 VARIANTS = {"A": "CLI allein", "B": "nur Hinweise, bisherige Fassung", "C": "Arbeitsstand, bisherige Fassung",
             "D": "Arbeitsstand, Ergebnisse mit Angaben", "E": "Arbeitsstand, Notizen in ganzen Aussagen",
             "F": "wie E, Stand bis an die Grenze der CLI", "G": "wie F, Stand nach jeder Kompaktierung in den Kontext",
-            "H": "wie G, Stand vor einer Kompaktierung der CLI eingefordert"}
+            "H": "wie G, Stand vor einer Kompaktierung der CLI eingefordert",
+            "I": "wie G, Berichte der Subagents wörtlich nach jeder Kompaktierung"}
 # The hooks of CLIDA's that came later, and the variants that have them: the others go without.
-LATER_HOOKS = {"SessionStart": ("G", "H"), "Stop": ("H",)}
+LATER_HOOKS = {"SessionStart": ("G", "H", "I"), "Stop": ("H",)}
 # Characters of the working state the hook puts into the summary's instructions (STATE_MAX), for the
 # variants with CLIDA's hook: fixed here, so each measures the same whatever clida/ has now.
 HOOK_LIMITS = {"D": 4000, "E": 4000}  # F, G: CLIDA's own (OUTPUT_MAX; F measured first with 12000, see results)
@@ -131,10 +134,13 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
     def extra(sid):
         if variant == "A":
             return [], dict(own_memory)
-        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E", "F", "G", "H"))
+        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E", "F", "G", "H", "I"))
         if variant == "H":  # the Stop hook: the same script, which CLIDA does not register
             command = settings["hooks"]["PreCompact"][0]["hooks"][0]["command"]
             settings["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": command, "timeout": 10}]}]
+        if variant != "I":  # the reports after a compaction: I's alone
+            for group in settings["hooks"].get("SessionStart", []):
+                group["hooks"] = [h for h in group["hooks"] if " reports " not in h["command"]]
         for event, variants in LATER_HOOKS.items():
             if variant not in variants:
                 settings["hooks"].pop(event, None)
