@@ -70,6 +70,7 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("DELETE", rf"/api/sessions/{SID}/worktree", "remove_worktree"),
     ("POST", rf"/api/sessions/{SID}/commit", "commit"),
     ("POST", rf"/api/sessions/{SID}/push", "push"),
+    ("GET", rf"/api/sessions/{SID}/memory", "memory"),
     ("GET", rf"/api/sessions/{SID}/notes", "notes"),
     ("PUT", rf"/api/sessions/{SID}/notes/session", "session_note"),
     ("POST", rf"/api/sessions/{SID}/notes", "add_note"),
@@ -369,6 +370,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_rewind_files(self, sid):
         self._send_json(200, self.desk.rewind_files(sid, self._body()))
+
+    def route_memory(self, sid):
+        self._send_json(200, self.desk.memory_of(sid))
 
     def route_notes(self, sid):
         self._send_json(200, self.desk.notes_of(sid))

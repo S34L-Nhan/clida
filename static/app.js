@@ -30,6 +30,7 @@ const ICONS = {
   pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v10l-6 6H5z"/><path d="M13 20v-6h6"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>',
+  memory: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM9 11h6M9 15h4"/></svg>',
   paperclip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
@@ -317,6 +318,7 @@ function afterTurn() {
   for (const other of state.tabs) if (other !== tab && other.loaded) other.stale = true;  // reload when shown
   for (const other of state.tabs) loadChanges(other);  // the header and the switch show its counts
   for (const other of state.tabs) loadWhere(other);  // a commit, a new branch, EnterWorktree
+  for (const other of state.tabs) loadMemory(other);  // Claude may have brought its working state up to date
 }
 
 // The tab's terminal is gone (server restart, or forgotten after it ended): it shows the chat's
@@ -1116,6 +1118,7 @@ function addTab(id, view, sid = id) {
   state.tabs.push(tab);
   saveTabs();
   loadNotes(tab);
+  loadMemory(tab);
   loadChanges(tab);  // the header shows the branch, the switch the number of changed files
   loadWhere(tab);  // the bar under the header: branch, uncommitted files
   return tab;
@@ -1191,10 +1194,12 @@ function buildView(tab) {
   ctxBar.hidden = true;
   const sessionNote = el('div', 'session-note');
   sessionNote.hidden = true;
-  root.append(head, worktreeBar, ctxBar, sessionNote, body);
+  const memoryBar = el('div', 'memory-bar');
+  memoryBar.hidden = true;
+  root.append(head, worktreeBar, ctxBar, sessionNote, memoryBar, body);
   $('#views').append(root);
   Object.assign(tab, { root, title, meta, widthCtl, widthRange, histBtn, termBtn, changesBtn, refresh, attach, noteBtn,
-    moveBtn, resume, stop, worktreeBar, ctxBar, sessionNote, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
+    moveBtn, resume, stop, worktreeBar, ctxBar, sessionNote, memoryBar, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
   labelView(tab);
 }
 
@@ -1748,7 +1753,7 @@ async function loadHistory(tab, { quiet = false } = {}) {
   if (!quiet) tab.histInner.replaceChildren(el('div', 'loading', t('history.loading')));
   let data;
   try {
-    [data] = await Promise.all([api('GET', `/api/sessions/${sid}/messages`), loadNotes(tab, { render: false })]);
+    [data] = await Promise.all([api('GET', `/api/sessions/${sid}/messages`), loadNotes(tab, { render: false }), loadMemory(tab)]);
   } catch (e) {
     tab.histInner.replaceChildren(el('div', 'empty-note', e.message));
     tab.jumpTo = null;
@@ -1858,6 +1863,58 @@ function renderHistory(tab, { keepPlace = false } = {}) {
   focused?.focus({ preventScroll: true });
   restorePlace(tab, place, keepPlace);
   tab.shownSignature = historySignature(tab);
+}
+
+// ---- working state ------------------------------------------------------------------------
+// Claude's own notes on where the work stands: a file CLIDA names in the system prompt of each CLI
+// it starts and puts into every compaction's summary (clida/memory.py). Unlike the notes below,
+// Claude writes and reads it; here it is only shown, folded to one line unless opened.
+
+async function loadMemory(tab) {
+  try {
+    tab.memory = await api('GET', `/api/sessions/${tabSession(tab)}/memory`);
+  } catch {
+    return;  // a server from before the working state: no bar
+  }
+  renderMemory(tab);
+}
+
+// Its first line of text, without the Markdown around it: what the folded bar shows.
+const memoryPreview = (text) => text.split('\n').map((line) => line.replace(/^[\s#>*+-]+|\*\*|`/g, '').trim()).find(Boolean) || '';
+
+function renderMemory(tab) {
+  const bar = tab.memoryBar;
+  const data = tab.memory;
+  const text = data?.text?.trim();
+  if (!text) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    tab.memoryShown = null;
+    return;
+  }
+  const open = store.get('memoryOpen', false);
+  const shown = JSON.stringify([language(), open, data.text, data.mtime]);
+  if (shown === tab.memoryShown) return;  // unchanged: it keeps where it is scrolled to
+  tab.memoryShown = shown;
+  bar.hidden = false;
+  bar.classList.toggle('open', open);
+  const head = el('button', 'memory-head');
+  head.type = 'button';
+  head.title = t('memory.tooltip', { path: data.path });
+  head.setAttribute('aria-expanded', String(open));
+  head.append(icon(open ? 'chevronDown' : 'chevronRight'), icon('memory'), el('span', 'memory-title', t('memory.title')));
+  if (!open) head.append(el('span', 'memory-preview', memoryPreview(text)));
+  head.append(el('span', 'memory-meta', t('memory.updated', { time: timeLabel(data.mtime) })));
+  head.onclick = () => {
+    store.set('memoryOpen', !open);
+    for (const other of state.tabs) renderMemory(other);  // one choice for every chat
+  };
+  bar.replaceChildren(head);
+  if (open) {
+    const body = el('div', 'md memory-body');
+    renderMarkdown(body, data.truncated ? `${data.text}\n\n…` : data.text);
+    bar.append(body);
+  }
 }
 
 // ---- notes --------------------------------------------------------------------------------
@@ -3913,6 +3970,9 @@ async function submitNewChat(ev) {
 // and its allowed values in SCHEMA in clida/settings.py, which checks everything it stores.
 // value() is what this window uses right now, apply() switches it.
 
+// Whether the CLIs CLIDA starts keep a working state (clida/memory.py); the server applies it.
+let workingState = 'on';
+
 const SETTINGS = [
   {
     section: 'settings.general',
@@ -3922,6 +3982,9 @@ const SETTINGS = [
       { key: 'notifications', label: 'settings.notifications', hint: 'settings.notificationsHint', note: notifyNote,
         choices: () => ['all', 'waiting', 'off'].map((level) => [level, t(`notify.${level}`)]),
         value: () => notifyLevel, apply: applyNotifications },
+      { key: 'workingState', label: 'settings.workingState', hint: 'settings.workingStateHint',
+        choices: () => ['on', 'off'].map((value) => [value, t(`workingState.${value}`)]),
+        value: () => workingState, apply: (value) => { workingState = value; } },
     ],
   },
   {
@@ -4082,6 +4145,7 @@ function applyLanguage(lang) {
   for (const tab of state.tabs) {
     labelView(tab);
     if (!tab.sessionNote.querySelector('.note-editor')) renderSessionNote(tab);
+    renderMemory(tab);
     if (tab.loaded) loadHistory(tab, { quiet: true });
   }
   if (!state.renaming) renderSidebar();

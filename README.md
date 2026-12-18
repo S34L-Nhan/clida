@@ -125,6 +125,16 @@ Private notes that Claude never sees:
 
 Both are Markdown. Pasting rendered text keeps lists, bold and code (converter from Pablo Oliva's [Session Notes plugin for bb](https://github.com/pablooliva/bb-ide-session-notes-plugin), MIT).
 
+### Working state
+
+When the context fills up, the CLI compacts it: it replaces the conversation with a summary (`/compact`, or on its own), and details get lost. So in every chat CLIDA starts, Claude keeps a short file of its own on where the work stands: goal, decisions and why, what is done, next steps, open questions. It reads it again after a compaction and goes on from there.
+
+- The bar **Arbeitsstand** (working state) under the header shows it, folded to its first line; a click opens it (for every chat). It is read-only here: Claude writes it.
+- Each CLI CLIDA starts gets three things for it, none of them in `~/.claude`: a few lines appended to the system prompt that name the file and say how to keep it (the system prompt is not part of the conversation, so a compaction leaves it alone); a `PreCompact` hook that puts the file and what to keep into the summary's instructions; and a permission rule, so Claude reads and edits that one file without asking.
+- A chat that goes on under a new id (`/clear`) keeps its file; a fork starts with a copy. Deleting the chat deletes the file.
+- A chat resumed from before gets the hook at once, but the lines in the system prompt only after its next compaction: the CLI keeps the system prompt a conversation began with.
+- Chats started outside CLIDA get none of it. *Arbeitsstand* in the settings switches it off for CLIs started from then on.
+
 ### Attachments
 
 - **Ctrl+V** (⌘V on a Mac) pastes a screenshot into the terminal, as in the plain CLI.
@@ -138,6 +148,7 @@ Both are Markdown. Pasting rendered text keeps lists, bold and code (converter f
 - **Sprache** (language): German or English. Claude still answers in the language you write in.
 - **Benachrichtigungen** (notifications): while CLIDA is not in front, a system notification when a session waits for you, and by default also when one is done. A click on it opens the chat. They need a CLI that reports its state (any recent one). The browser asks on your first click whether CLIDA may show them (a dismissed question comes again a few times); on Windows they appear in the notification center (unless Focus Assist holds them back).
 - **Farbschema** (color theme): System, light, dark, Solarized, Catppuccin, Nord, Dracula, Gruvbox and Tokyo Night. It colors the terminal too. Set the CLI's own theme once with `/theme` to *Auto (match terminal)*.
+- **Arbeitsstand** (working state): whether Claude keeps a working state in the chats CLIDA starts (see above). On by default; a change applies to CLIs started or resumed after it.
 - **Diff-Farben** (diff colors): how strongly added and removed lines are tinted, from subtle to very strong. Comments and selected lines have their own color.
 
 The tab **Konnektoren** (connectors) lists the accesses Claude reaches other services with besides its own login, with what each may do. Tokens stay in the server; the page only gets names, scopes and dates.
@@ -204,6 +215,7 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
   - `wtadmin.py` lists all worktrees of a repository and removes done ones, says where a folder stands in git (the bar under a chat's header), and fast-forwards the main checkout.
   - `connectors.py` lists the accesses of the settings' connectors tab (glab, Git Credential Manager, `claude mcp`) and renews or revokes them through those tools.
   - `keybindings.py` reads and writes the shortcuts: CLIDA's own and the CLI's `~/.claude/keybindings.json`, with the CLI actions the settings list and their defaults.
+  - `memory.py` keeps each chat's working state and gives every CLI the arguments for it (`--append-system-prompt`, `--settings` with the hook and the permission rule); `precompact.py` is that hook, a script of its own run by the CLI, which always exits 0, as exit 2 would stop the compaction.
   - `library.py` (folders, archive), `notes.py`, `settings.py`, `ws.py` (WebSocket for the terminal).
 - `static/`: the frontend, plain JavaScript without a build step. `i18n.js` holds all texts in both languages. `tick.js` is a worker that times the status poll, so a minimized window still notices a session that waits.
 - `bin/clida`: the launcher, plain bash that also runs on macOS's bash 3.2.
@@ -228,7 +240,7 @@ Anyone who reaches the server can start terminals, so:
 
 ### Data
 
-Everything CLIDA stores is in `~/.clida`: settings, its own keyboard shortcuts, titles, folders, notes, which chat has which worktree, the chat index and the search index (caches, safe to delete), uploads, the server log, and `archive/`, hard links to every transcript (a copy where a link cannot be made), so chats outlive the CLI's cleanup; deleting a chat in CLIDA deletes its link too. The worktrees themselves live in their repositories, in `.claude/worktrees/` (before, next to them in `<repo>.worktrees/`, where older ones stay). A fork is a new transcript in `~/.claude/projects/` next to its original, with a copy of the original's file backups in `~/.claude/file-history/`. Shortcuts for the CLI are saved in its own `~/.claude/keybindings.json`. A file that cannot be read is moved aside as `<name>.corrupt-<time>` instead of being overwritten.
+Everything CLIDA stores is in `~/.clida`: settings, its own keyboard shortcuts, titles, folders, notes, the working states (`memory/`, one file per chat, and `links.json` for the ids a chat went on under), which chat has which worktree, the chat index and the search index (caches, safe to delete), uploads, the server log, and `archive/`, hard links to every transcript (a copy where a link cannot be made), so chats outlive the CLI's cleanup; deleting a chat in CLIDA deletes its link too. The worktrees themselves live in their repositories, in `.claude/worktrees/` (before, next to them in `<repo>.worktrees/`, where older ones stay). A fork is a new transcript in `~/.claude/projects/` next to its original, with a copy of the original's file backups in `~/.claude/file-history/`. Shortcuts for the CLI are saved in its own `~/.claude/keybindings.json`. A file that cannot be read is moved aside as `<name>.corrupt-<time>` instead of being overwritten.
 
 `CLIDA_PORT`, `CLIDA_HOME` and `CLIDA_CLAUDE` (path to the CLI) change the port and paths.
 

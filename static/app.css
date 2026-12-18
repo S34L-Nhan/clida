@@ -806,6 +806,35 @@ body.mr-dragging, body.mr-dragging * { user-select: none !important; -webkit-use
 .session-note > svg { width: 16px; height: 16px; flex: none; margin-top: 3px; color: var(--warn); }
 .session-note .md { flex: 1; min-width: 0; }
 .session-note .note-editor { flex: 1; margin: 2px 0; cursor: auto; }
+/* Claude's working state (see renderMemory): one line, or opened below it. */
+.memory-bar {
+  flex: none;
+  max-height: 35vh;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+  font-size: 13.5px;
+}
+.memory-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 20px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.memory-bar.open .memory-head { position: sticky; top: 0; background: color-mix(in srgb, var(--accent) 6%, var(--bg)); }
+.memory-head:hover { background: color-mix(in srgb, var(--accent) 11%, var(--bg)); }
+.memory-head svg { width: 15px; height: 15px; flex: none; color: var(--accent); }
+.memory-title { font-weight: 600; flex: none; }
+.memory-preview { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+.memory-meta { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; }
+.memory-body { padding: 0 20px 10px 66px; }
 .msg-wrap { position: relative; }
 .msg-wrap.found { animation: found 2.4s ease-out; border-radius: 10px; }
 @keyframes found { 0%, 35% { background: color-mix(in srgb, var(--accent) 14%, transparent); } 100% { background: transparent; } }

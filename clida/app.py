@@ -19,6 +19,7 @@ from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, loc
 from .gitrepo import GitError
 from .keybindings import Keybindings, KeysError
 from .library import Library
+from .memory import Memory, begun_since
 from .notes import BODY_MAX, PREVIEW_MAX, Notes
 from .search import Search
 from .settings import Settings, tr
@@ -125,6 +126,7 @@ class Desk:
         self.library = Library()
         self.notes = Notes()
         self.settings = Settings()
+        self.memory = Memory()
         self.terminals = Terminals(claude)
         self.changes_cache = transcripts.ChangesCache()
         self.repo_changes = gitrepo.RepoChanges()
@@ -177,6 +179,11 @@ class Desk:
                 if entry["sessionId"] != term.session_id:
                     # /clear or /resume in the CLI: the new session works in the old one's worktree.
                     self.worktrees.follow(term.session_id, entry["sessionId"])
+                    # After /clear it also has the old one's working state: the system prompt of the
+                    # CLI's start names that file. Not a chat from before that /resume went back to.
+                    info = self.index.get(entry["sessionId"])
+                    if begun_since(info and info.get("created"), term.started):
+                        self.memory.follow(term.session_id, entry["sessionId"])
                 term.session_id = entry["sessionId"]
             ours[term.pid] = term
             terminals.append({
@@ -348,7 +355,8 @@ class Desk:
         if info is None and cwd is None:
             raise HttpError(404, tr("Chat nicht gefunden", "Chat not found"))
         paths = self.index.paths(session_id) if info else []
-        files = self.changes_cache.get(session_id, paths) if info else []
+        # Claude's working state is no work of the chat: it shows above the view (see memory.py).
+        files = [f for f in (self.changes_cache.get(session_id, paths) if info else []) if not self.memory.owns(f["path"])]
         repo = {"files": [], "commits": [], "repos": []}
         window = self._chat_window(session_id, info)
         if window:
@@ -498,7 +506,7 @@ class Desk:
                 for row in self.status()["terminals"]:
                     if row["session_id"] == resume and row["status"] != "exited":
                         return {"id": row["id"], "session_id": resume, "cwd": row["cwd"]}
-                term = self.terminals.start(worktree["path"], session_id=resume)
+                term = self.terminals.start(worktree["path"], session_id=resume, extra=self._cli_extra)
                 return {"id": term.id, "session_id": term.session_id, "cwd": term.cwd}
             if info is None and transcripts.prompt_history().get(resume):
                 raise HttpError(410, tr("Von diesem Chat sind nur noch die Prompts erhalten; fortsetzen geht nicht.",
@@ -521,7 +529,7 @@ class Desk:
             if not body.get("force") and any(ext["session_id"] == resume for ext in status["external"]):
                 raise HttpError(409, tr("Dieser Chat läuft bereits in einem anderen Terminal.",
                                         "This chat is already running in another terminal."))
-            term = self.terminals.start(cwd, resume=resume)
+            term = self.terminals.start(cwd, resume=resume, extra=self._cli_extra)
         else:
             cwd = os.path.abspath(os.path.expanduser(str(body.get("cwd") or "~")))
             if not os.path.isdir(cwd):
@@ -538,7 +546,7 @@ class Desk:
                 except WorktreeError as e:
                     raise HttpError(400, tr("Worktree ließ sich nicht anlegen: ", "Could not create the worktree: ") + str(e))
             try:
-                term = self.terminals.start(cwd, name=title or None, session_id=session_id)
+                term = self.terminals.start(cwd, name=title or None, session_id=session_id, extra=self._cli_extra)
             except Exception:
                 if body.get("worktree"):
                     try:
@@ -658,6 +666,7 @@ class Desk:
             self.titles.set(key, None)
             self.library.forget(key)
             self.notes.forget(key)
+            self.memory.forget(key, listed=lambda sid: self._info(sid) is not None)
         return {"ok": True}
 
     # -- committing and pushing from the changes view ------------------------------------------
@@ -792,8 +801,12 @@ class Desk:
         if folder:
             self.library.move(new_id, folder)
         self.worktrees.follow(session_id, new_id)  # it works in the same folder, so in its worktree
+        try:
+            self.memory.copy(session_id, new_id)  # where the work stood, to go on from there
+        except OSError:
+            pass  # the fork starts without one
         self.index.scan()
-        term = self.terminals.start(info["cwd"], resume=new_id)
+        term = self.terminals.start(info["cwd"], resume=new_id, extra=self._cli_extra)
         return {"id": term.id, "session_id": new_id, "cwd": term.cwd}
 
     def rewind_files(self, session_id: str, body: dict) -> dict:
@@ -906,6 +919,7 @@ class Desk:
         self.titles.set(session_id, None)
         shutil.rmtree(UPLOADS / session_id, ignore_errors=True)
         self.notes.forget(session_id)
+        self.memory.forget(session_id, listed=lambda sid: self._info(sid) is not None)
         for term in self.terminals.all():
             if term.session_id == session_id and not term.alive:
                 self.terminals.stop(term.id)
@@ -967,6 +981,18 @@ class Desk:
                                     f"Folder “{name}” not found. CLIDA looks in {where}Desktop, Downloads and Documents; "
                                     "otherwise paste its path yourself."))
         return {"path": path}
+
+    # -- working state (Claude's own, kept through compactions; see memory.py) ----------------
+
+    def _cli_extra(self, session_id: str) -> list:
+        """The arguments a CLI that starts now gets beyond CLIDA's own: those of the working state,
+        unless it is switched off."""
+        if self.settings.snapshot()["workingState"] != "on":
+            return []
+        return self.memory.cli_args(session_id, time.time())
+
+    def memory_of(self, session_id: str) -> dict:
+        return {**self.memory.read(session_id), "enabled": self.settings.snapshot()["workingState"] == "on"}
 
     # -- notes (private: never written to a terminal or a transcript) ------------------------
 

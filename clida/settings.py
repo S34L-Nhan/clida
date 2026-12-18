@@ -16,6 +16,8 @@ SCHEMA = {
                           "catppuccin-mocha", "nord", "dracula", "gruvbox-dark", "tokyo-night"), "default": "system"},
     "diffColors": {"choices": ("subtle", "normal", "strong", "vivid"), "default": "normal"},
     "notifications": {"choices": ("all", "waiting", "off"), "default": "all"},
+    # Claude keeps a working state per chat, through compactions (memory.py); for CLIs started from now on.
+    "workingState": {"choices": ("on", "off"), "default": "on"},
 }
 
 _language = "de"  # what tr() answers in; read by every request thread

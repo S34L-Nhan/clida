@@ -236,8 +236,9 @@ class Terminals:
         self._lock = threading.Lock()
         self._by_id = {}
 
-    def start(self, cwd: str, resume: str = None, name: str = None, session_id: str = None) -> Terminal:
-        """Run the CLI in cwd: resuming a chat, or a new one (under session_id, if given)."""
+    def start(self, cwd: str, resume: str = None, name: str = None, session_id: str = None, extra=None) -> Terminal:
+        """Run the CLI in cwd: resuming a chat, or a new one (under session_id, if given).
+        extra(session_id) gives more arguments for a CLI that starts now (see memory.cli_args)."""
         with self._lock:
             if resume:
                 for current in self._by_id.values():
@@ -252,6 +253,8 @@ class Terminals:
             uploads = UPLOADS / session_id
             uploads.mkdir(mode=0o700, parents=True, exist_ok=True)
             argv += ["--add-dir", str(uploads)]
+            if extra:
+                argv += extra(session_id)
             term = Terminal(self.claude, cwd, session_id, argv, uploads)
             self._by_id[term.id] = term
             return term
