@@ -35,6 +35,7 @@ SID = r"(?P<sid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
 FID = r"(?P<fid>f[0-9a-f]{12})"
 NID = r"(?P<nid>n[0-9a-f]{12})"
 WID = r"(?P<wid>[0-9a-f]{16})"
+UID = r"(?P<uid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"  # a transcript entry
 WINDOW_HEADER = re.compile(r"[0-9a-f]{16}")
 ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name in [
     ("GET", r"/", "index"),
@@ -71,6 +72,7 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("POST", rf"/api/sessions/{SID}/commit", "commit"),
     ("POST", rf"/api/sessions/{SID}/push", "push"),
     ("GET", rf"/api/sessions/{SID}/memory", "memory"),
+    ("GET", rf"/api/sessions/{SID}/summaries/{UID}", "compact_summary"),
     ("GET", rf"/api/sessions/{SID}/notes", "notes"),
     ("PUT", rf"/api/sessions/{SID}/notes/session", "session_note"),
     ("POST", rf"/api/sessions/{SID}/notes", "add_note"),
@@ -372,6 +374,9 @@ class Handler(BaseHTTPRequestHandler):
     def route_rewind_files(self, sid):
         self._send_json(200, self.desk.rewind_files(sid, self._body()))
 
+    def route_compact_summary(self, sid, uid):
+        self._send_json(200, self.desk.compact_summary(sid, uid))
+
     def route_memory(self, sid):
         self._send_json(200, self.desk.memory_of(sid))
 
@@ -480,12 +485,12 @@ class Handler(BaseHTTPRequestHandler):
             while True:
                 is_text, payload = sock.recv()
                 if not is_text:
-                    term.write(payload)
+                    self.desk.type_into(term, payload)
                     continue
                 try:
                     msg = json.loads(payload)
                     if msg.get("t") == "i":
-                        term.write(str(msg.get("d", "")).encode())
+                        self.desk.type_into(term, str(msg.get("d", "")).encode())
                     elif msg.get("t") == "r":
                         term.resize(int(msg.get("c", 0)), int(msg.get("r", 0)))
                 except (ValueError, TypeError, AttributeError, OverflowError):

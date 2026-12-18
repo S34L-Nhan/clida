@@ -9,10 +9,15 @@ conversation says little about it.
 The CLI runs it as
   python3 -I precompact.py <memory folder> <key> <since> <language> <session id> <settings file>
 with the hook's JSON on stdin (session_id, transcript_path, trigger); key "-" for a CLI started
-without the working state. The settings are read at each compaction, so a change applies at once.
+without the working state. The settings (instructions, language) are read at each compaction, so a
+change applies at once; the language given is for settings that do not name one.
 Standalone, the standard library only: -I keeps the user's site-packages and PYTHON* variables out.
 It always exits 0: exit 2 would stop the compaction, and an error would only show in the terminal
 and leave the summary without it.
+
+What it prints is not only for the summary: after a /compact the CLI also shows it in the terminal
+and keeps it in the conversation, as the command's output (2.1.352; JSON with "suppressOutput" does
+not change that, it is taken as text too). So it stays short: the state is cut at STATE_MAX.
 """
 
 import datetime
@@ -21,7 +26,7 @@ import os
 import re
 import sys
 
-STATE_MAX = 8000  # characters of the working state put into the instructions; the file has it all
+STATE_MAX = 4000  # characters of the working state put into the instructions (40 lines); the file has it all
 SID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 TEXTS = {
@@ -58,7 +63,7 @@ def _epoch(timestamp) -> float:
     return datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()
 
 
-def _begun_since(transcript, since: float) -> bool:
+def begun_since(transcript, since: float) -> bool:
     """Whether the conversation in transcript began after since: one /clear began in this CLI. A
     transcript that does not tell counts as begun here, as /clear is what changes the id most."""
     try:
@@ -76,14 +81,47 @@ def _begun_since(transcript, since: float) -> bool:
     return True
 
 
+def named_state(transcript, folder: str):
+    """The key of the working state the conversation's system prompt names. The CLI records the system
+    prompt in the transcript (an attachment "prompt_snapshot") and sends that one until the next
+    compaction, also after a resume or in a fork, whatever the CLI was started with (2.1.352): so this
+    is the file Claude keeps. "" if the last one names none, None if there is none (yet) to read."""
+    found = None
+    pattern = re.compile(re.escape(os.path.join(folder, "")) + "(" + SID.pattern + r")\.md")
+    try:
+        with open(transcript, "rb") as f:
+            for line in f:
+                if b'"prompt_snapshot"' not in line:
+                    continue
+                try:
+                    attachment = json.loads(line).get("attachment")
+                    if attachment.get("type") != "prompt_snapshot":
+                        continue
+                    parts = attachment.get("systemPrompt")
+                except (ValueError, AttributeError):
+                    continue
+                parts = parts if isinstance(parts, list) else [parts]
+                text = "\n".join(p if isinstance(p, str) else str(p.get("text")) if isinstance(p, dict) else ""
+                                 for p in parts)
+                match = pattern.search(text)
+                found = match.group(1) if match else ""
+    except (OSError, TypeError, ValueError):
+        return None
+    return found
+
+
 def _key(folder: str, launched: str, started_on: str, since: float, hook: dict) -> str:
-    """Whose working state: the conversation's system prompt names the file of the CLI's start, also
-    after /clear; one resumed with /resume from before has the file of its own chain."""
+    """Whose working state: the CLI's, for the chat it started on and after /clear (the system prompt
+    of its start names that file); a chat /resume went to has the one its own system prompt names, or
+    else that of its own chain."""
     sid = hook.get("session_id")
     if not isinstance(sid, str) or not SID.fullmatch(sid) or sid in (launched, started_on):
         return launched
-    if _begun_since(hook.get("transcript_path"), since):
-        return launched
+    named = named_state(hook.get("transcript_path"), folder)
+    if named:
+        return named
+    if named is None and begun_since(hook.get("transcript_path"), since):
+        return launched  # no system prompt recorded yet: /clear began it in this CLI
     try:
         with open(os.path.join(folder, "links.json"), encoding="utf-8") as f:
             key = json.load(f).get(sid)
@@ -92,21 +130,24 @@ def _key(folder: str, launched: str, started_on: str, since: float, hook: dict) 
     return key if isinstance(key, str) and SID.fullmatch(key) else sid
 
 
-def _own_instructions(settings_file):
-    """The user's instructions from CLIDA's settings: text, "" for none, None for CLIDA's own."""
+def _settings(settings_file) -> dict:
+    """CLIDA's settings as stored (only what was chosen), {} if there are none to read."""
     try:
         with open(settings_file, encoding="utf-8") as f:
-            value = json.load(f).get("compactInstructions")
-    except (OSError, ValueError, TypeError, AttributeError):
-        return None
-    return value if isinstance(value, str) else None
+            data = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def instructions(argv: list, stdin) -> str:
     folder, launched, since, language = argv[1], argv[2], float(argv[3]), argv[4]
     started_on = argv[5] if len(argv) > 5 else launched
-    texts = TEXTS.get(language, TEXTS["en"])
-    own = _own_instructions(argv[6]) if len(argv) > 6 else None
+    settings = _settings(argv[6]) if len(argv) > 6 else {}
+    chosen = settings.get("language")
+    texts = TEXTS[chosen] if isinstance(chosen, str) and chosen in TEXTS else TEXTS.get(language, TEXTS["en"])
+    # The user's instructions: text, "" for none; anything else (unset) for CLIDA's own.
+    own = settings.get("compactInstructions") if isinstance(settings.get("compactInstructions"), str) else None
     keep = (texts["keep"] if own is None else own).strip()
     out = [keep] if keep else []
     if launched == "-":

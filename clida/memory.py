@@ -11,9 +11,14 @@ Each CLI CLIDA starts gets three things for it (see cli_args), none of them in ~
 A chat's file is named after the first id of its chain, its key. After /clear the CLI goes on
 under a new id but with the system prompt of its start, so with the same file: links.json maps
 such ids to their key, for the next start and for the hook. A fork gets a copy of the file.
+
+The CLI records the system prompt in the transcript and sends that one until the next compaction,
+also when the chat is resumed with other arguments (see precompact.named_state). So a fork's copy
+of the transcript gets its own file named in it (retarget), and a switch of the setting reaches a
+resumed chat only with its next compaction; until then it keeps the file it was told of (cli_args).
 """
 
-import datetime
+import json
 import os
 import re
 import shlex
@@ -30,21 +35,14 @@ LINKS_FILE = DIR / "links.json"  # session id -> key, for the ids a chat went on
 HOOK = Path(__file__).resolve().with_name("precompact.py")
 TEXT_MAX = 64 * 1024  # what the window gets of a state; the file is Claude's, it may grow past that
 SID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+# A working state's path as a transcript line holds it (JSON-escaped): for retarget.
+_NAMED = re.compile(re.escape(json.dumps(os.path.join(str(DIR), ""), ensure_ascii=False)[1:-1].encode())
+                    + rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.md")
 
 
 def _valid_links(data) -> bool:
     return isinstance(data, dict) and all(SID.fullmatch(str(k)) and isinstance(v, str) and SID.fullmatch(v)
                                           for k, v in data.items())
-
-
-def begun_since(timestamp, since: float) -> bool:
-    """Whether a conversation whose first prompt has this timestamp began after since (a CLI's
-    start): then /clear began it in that CLI. None, or no timestamp to read: it did."""
-    try:
-        when = datetime.datetime.fromisoformat(str(timestamp).replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return True
-    return when >= since - 5
 
 
 class Memory:
@@ -81,6 +79,13 @@ class Memory:
         if source.is_file():
             shutil.copy2(source, DIR / f"{new_id}.md")
 
+    @staticmethod
+    def retarget(line: bytes, new_id: str) -> bytes:
+        """line, a system prompt recorded in a transcript, with the working state it names replaced by
+        new_id's: for a fork, whose copy of the transcript would otherwise send the original's."""
+        target = json.dumps(str(DIR / f"{new_id}.md"), ensure_ascii=False)[1:-1].encode()
+        return _NAMED.sub(lambda match: target, line)
+
     def forget(self, session_id: str, listed=lambda sid: True):
         """The chat is deleted: its file goes too, unless another chat of its chain still uses it
         (listed(id) says whether the chain's first chat is still there)."""
@@ -104,21 +109,24 @@ class Memory:
             return {"path": str(path), "text": None, "mtime": None, "truncated": False}
         return {"path": str(path), "text": text[:TEXT_MAX], "mtime": mtime, "truncated": len(text) > TEXT_MAX}
 
-    def cli_args(self, session_id: str, since: float, state: bool = True) -> tuple:
+    def cli_args(self, session_id: str, since: float, state: bool = True, named=None) -> tuple:
         """What a CLI that starts now on session_id gets (see the module): its arguments, and its
         settings, which go into the CLI's one --settings (see Terminals.start). The hook comes in
-        any case, for the compact instructions; the working state only with state."""
+        any case, for the compact instructions; the working state only with state. named: the key
+        of the working state the chat's recorded system prompt names (precompact.named_state), which
+        the CLI goes on sending: switched off, Claude may still keep its own file until the next
+        compaction, without being asked each time."""
         key = self.key_for(session_id)
         path = str(DIR / f"{key}.md")
         hook = " ".join(shlex.quote(part) for part in
                         (sys.executable, "-I", str(HOOK), str(DIR), key if state else "-", f"{since:.0f}",
                          tr("de", "en"), session_id, str(SETTINGS_FILE)))
         settings = {"hooks": {"PreCompact": [{"hooks": [{"type": "command", "command": hook, "timeout": 10}]}]}}
-        if not state:
-            return [], settings
         # "//" starts an absolute path in a rule; Edit covers Write too.
-        settings["permissions"] = {"allow": [f"Read(/{path})", f"Edit(/{path})"]}
-        return ["--append-system-prompt", system_prompt(path)], settings
+        allow = {"permissions": {"allow": [f"Read(/{path})", f"Edit(/{path})"]}}
+        if not state:
+            return [], {**settings, **allow} if named == key else settings
+        return ["--append-system-prompt", system_prompt(path)], {**settings, **allow}
 
 
 def system_prompt(path: str) -> str:

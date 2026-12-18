@@ -268,6 +268,7 @@ const TEXTS = {
     'compact.trigger.auto': 'automatisch',
     'compact.trigger.manual': 'von Hand',
     'compact.summary': 'Zusammenfassung',
+    'compact.loading': 'Lade Zusammenfassung …',
     'context.figuresSet': 'Kontext: {tokens} von {window} Tokens ({pct} %); bei {window} kompaktiert die CLI von selbst (in den Einstellungen so gewählt).',
     'context.figuresAuto': 'Kontext: {tokens} von {window} Tokens ({pct} %); bei {window} kompaktiert die CLI von selbst (ihr Fenster für {model}).',
 
@@ -470,7 +471,7 @@ const TEXTS = {
     'notify.denied': 'Der Browser blockiert Benachrichtigungen für CLIDA. Erlauben lassen sie sich in seinen Website-Einstellungen für localhost.',
     'notify.unsupported': 'Dieser Browser kann keine Benachrichtigungen zeigen.',
     'settings.workingState': 'Arbeitsstand',
-    'settings.workingStateHint': 'Claude führt in jedem Chat, den CLIDA startet, eine kurze Datei mit Ziel, Entscheidungen und nächsten Schritten, und jede Kompaktierung des Kontexts nimmt sie mit. Gilt für Chats, die ab jetzt starten oder fortgesetzt werden.',
+    'settings.workingStateHint': 'Claude führt in jedem Chat, den CLIDA startet, eine kurze Datei mit Ziel, Entscheidungen und nächsten Schritten, und jede Kompaktierung des Kontexts nimmt sie mit. Gilt für Chats, die ab jetzt starten. Ein fortgesetzter Chat folgt erst nach seiner nächsten Kompaktierung: bis dahin schickt die CLI den Systemprompt, mit dem er begann.',
     'workingState.on': 'An',
     'workingState.off': 'Aus',
     'settings.compaction': 'Kompaktierung',
@@ -907,6 +908,7 @@ const TEXTS = {
     'compact.trigger.auto': 'automatic',
     'compact.trigger.manual': 'by hand',
     'compact.summary': 'Summary',
+    'compact.loading': 'Loading the summary …',
     'context.figuresSet': 'Context: {tokens} of {window} tokens ({pct}%); at {window} the CLI compacts on its own (as chosen in the settings).',
     'context.figuresAuto': 'Context: {tokens} of {window} tokens ({pct}%); at {window} the CLI compacts on its own (its window for {model}).',
 
@@ -1109,7 +1111,7 @@ const TEXTS = {
     'notify.denied': 'The browser blocks notifications for CLIDA. They can be allowed in its site settings for localhost.',
     'notify.unsupported': 'This browser cannot show notifications.',
     'settings.workingState': 'Working state',
-    'settings.workingStateHint': 'In every chat CLIDA starts, Claude keeps a short file with the goal, decisions and next steps, and each compaction of the context takes it along. For chats started or resumed from now on.',
+    'settings.workingStateHint': 'In every chat CLIDA starts, Claude keeps a short file with the goal, decisions and next steps, and each compaction of the context takes it along. For chats started from now on. A resumed chat follows only after its next compaction: until then the CLI sends the system prompt it began with.',
     'workingState.on': 'On',
     'workingState.off': 'Off',
     'settings.compaction': 'Compaction',

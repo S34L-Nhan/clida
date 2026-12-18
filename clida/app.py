@@ -15,11 +15,11 @@ import time
 import uuid
 from pathlib import Path
 
-from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, locate, mrs, precompact, registry, storage, transcripts, wtadmin
+from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, locate, memory, mrs, precompact, registry, storage, transcripts, wtadmin
 from .gitrepo import GitError
 from .keybindings import Keybindings, KeysError
 from .library import Library
-from .memory import Memory, begun_since
+from .memory import Memory
 from .notes import BODY_MAX, PREVIEW_MAX, Notes
 from .search import Search
 from .settings import Settings, tr
@@ -199,9 +199,8 @@ class Desk:
                     # /clear or /resume in the CLI: the new session works in the old one's worktree.
                     self.worktrees.follow(term.session_id, entry["sessionId"])
                     # After /clear it also has the old one's working state: the system prompt of the
-                    # CLI's start names that file. Not a chat from before that /resume went back to.
-                    info = self.index.get(entry["sessionId"])
-                    if begun_since(info and info.get("created"), term.started):
+                    # CLI's start names that file. Not a chat that /resume went to.
+                    if self._cleared_into(term, entry["sessionId"]):
                         self.memory.follow(term.session_id, entry["sessionId"])
                 term.session_id = entry["sessionId"]
             ours[term.pid] = term
@@ -802,7 +801,9 @@ class Desk:
         info = self._chat_folder(session_id)
         new_id = str(uuid.uuid4())
         try:
-            path = transcripts.fork(info["path"], message, role == "user", new_id)
+            # Its recorded system prompt is sent on resume: it names the fork's own copy of the state.
+            path = transcripts.fork(info["path"], message, role == "user", new_id,
+                                    snapshot=lambda line: self.memory.retarget(line, new_id))
         except transcripts.NoParent:
             raise HttpError(404, tr("Was vor dieser Nachricht kam, steht nicht in ihrer Datei (der Chat wurde in einem "
                                     "anderen Ordner fortgesetzt); bitte von einer Antwort aus abzweigen.",
@@ -1006,14 +1007,44 @@ class Desk:
 
     # -- working state (Claude's own, kept through compactions; see memory.py) ----------------
 
+    def _cleared_into(self, term, new_id: str) -> bool:
+        """Whether the CLI went on under new_id after /clear, rather than /resume to another chat. A chat
+        to resume has its transcript, and in it the system prompt the CLI recorded for it, which names
+        its own working state (precompact.named_state); after /clear the transcript has the one of the
+        CLI's start, or is not there yet. Without a recorded one, by when the conversation began."""
+        paths = transcripts.transcript_paths(new_id)
+        if not paths:
+            return True
+        for path in paths:
+            named = precompact.named_state(path, str(memory.DIR))
+            if named is not None:
+                return named == self.memory.key_for(term.session_id)
+        return all(precompact.begun_since(path, term.started) for path in paths)
+
+    def _named_state(self, session_id: str):
+        """The working state the chat's recorded system prompt names (precompact.named_state), or None."""
+        for path in transcripts.transcript_paths(session_id):
+            named = precompact.named_state(path, str(memory.DIR))
+            if named is not None:
+                return named
+        return None
+
     def _cli_extra(self, session_id: str) -> tuple:
         """The arguments and settings a CLI that starts now gets beyond CLIDA's own: the compact
         hook, the working state unless it is switched off, and the auto-compact window if one is set."""
         values = self.settings.snapshot()
-        args, settings = self.memory.cli_args(session_id, time.time(), state=values["workingState"] == "on")
+        state = values["workingState"] == "on"
+        args, settings = self.memory.cli_args(session_id, time.time(), state=state,
+                                              named=None if state else self._named_state(session_id))
         if values["autoCompact"] != "auto":
             settings["autoCompactWindow"] = int(values["autoCompact"])  # the CLI's own setting of that name
         return args, settings
+
+    def compact_summary(self, session_id: str, entry_id: str) -> dict:
+        text = transcripts.compact_summary(self.index.paths(session_id) or transcripts.transcript_paths(session_id), entry_id)
+        if text is None:
+            raise HttpError(404, tr("Zusammenfassung nicht gefunden", "Summary not found"))
+        return {"text": text}
 
     def memory_of(self, session_id: str) -> dict:
         return {**self.memory.read(session_id), "enabled": self.settings.snapshot()["workingState"] == "on"}
@@ -1037,6 +1068,7 @@ class Desk:
                                         "bitte gleich noch einmal.",
                                         "The CLI is not ready right now (it is working or waiting for an answer); "
                                         "please try again in a moment."))
+            self._check_no_draft(term)
             term.compacting = {"id": next(self._compact_seq), "phase": "state" if update else "compact",
                                "error": None, "at": time.time()}
         threading.Thread(target=self._compact_run, args=(term, focus, update), name="compact", daemon=True).start()
@@ -1064,7 +1096,7 @@ class Desk:
             term.compacting = {**job, "phase": "failed", "error": str(e), "at": time.time()}
         except HttpError as e:
             # 409: send_prompt found the CLI busy (its text speaks of the changes view's comments).
-            message = e.message if e.status != 409 else tr("Die CLI war nicht bereit; bitte gleich noch einmal kompaktieren.",
+            message = e.message if e.status != 409 or e.code == "draft" else tr("Die CLI war nicht bereit; bitte gleich noch einmal kompaktieren.",
                                                            "The CLI was not ready; please compact again in a moment.")
             term.compacting = {**job, "phase": "failed", "error": message, "at": time.time()}
         except Exception as e:  # a thread of its own: nobody else would hear of it
@@ -1188,6 +1220,10 @@ class Desk:
                                     "Die Kommentare bleiben erhalten.",
                                     "The CLI is not ready right now (it is working or waiting for an answer). "
                                     "The comments are kept."))
+        if submit:
+            self._check_no_draft(term)
+        else:
+            term.draft += len(text)  # in the input now, for the user to change and send
         if not submit:
             # Typed, not pasted: the CLI shows a paste of a few lines as "[Pasted text #1]", which
             # cannot be changed. A line break is Esc+Enter (a new line, not send), and the text goes
@@ -1201,6 +1237,24 @@ class Desk:
         time.sleep(0.2)  # the CLI takes the paste in first; an Enter in the same read could be part of it
         term.write(b"\r")
         return {"ok": True}
+
+    @staticmethod
+    def _check_no_draft(term):
+        """Text sent into the CLI would be added to a draft in its input, or to one put aside (the CLI
+        puts that back after the next prompt), and go with it: not while there may be one (see
+        Terminal.typed)."""
+        if term.draft or term.stashed:
+            raise HttpError(409, tr("In der Eingabe der CLI steht noch Text, der nicht gesendet ist (oder ein mit "
+                                    "Strg+S beiseitegelegter Entwurf); er ginge mit. Bitte sende oder lösche ihn "
+                                    "zuerst.",
+                                    "The CLI's input still holds text that was not sent (or a draft put aside "
+                                    "with Ctrl+S); it would go along. Please send or delete it first."),
+                            code="draft")
+
+    def type_into(self, term, data: bytes):
+        """Keys from a window's terminal (see Terminal.typed)."""
+        entry = registry.entry_of(term.pid)
+        term.typed(data, waiting=entry is not None and registry.cli_status(entry) == "waiting")
 
     @staticmethod
     def _cli_idle(term) -> bool:

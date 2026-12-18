@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import pty
+import re
 import signal
 import struct
 import termios
@@ -19,6 +20,9 @@ SCROLLBACK_BYTES = 2 * 1024 * 1024
 UPLOADS = STATE_DIR / "uploads"  # files dropped into a session, one folder per session
 VIEWER_BACKLOG_BYTES = 8 * 1024 * 1024  # a tab further behind than this is dropped and reconnects
 EXITED_TTL = 600  # seconds an exited terminal waits for a tab that has not seen its end yet
+DRAFT_UNKNOWN = 1 << 20  # a draft of a length the keys do not tell (from the history, or a stash put back)
+_ESCAPE = re.compile(r"\x1b(?:\[[0-9;?<>=]*[ -/]*[@-~]|O.|.)?", re.S)  # one key or report a terminal sends
+_PASTE_START, _PASTE_END = "\x1b[200~", "\x1b[201~"
 
 # Variables that would make the child think it runs inside this server's own Claude session.
 _INHERITED_SESSION_VARS = {
@@ -117,6 +121,8 @@ class Terminal:
         self.uploads = uploads        # the folder the CLI gets as a working directory, for dropped files
         self.argv = argv              # what the CLI was started with
         self.compacting = None        # the compaction CLIDA runs in it (see Desk.compact), or its outcome
+        self.draft = 0                # characters the user may have left in the CLI's input (see typed)
+        self.stashed = False          # whether they put a draft aside, which the CLI puts back after a prompt
         self.cwd = cwd
         self.started = time.time()
         self.last_output = 0.0
@@ -201,6 +207,58 @@ class Terminal:
             viewer = self._viewers.pop(ws, None)
         if viewer:
             viewer.close()
+
+    def typed(self, data: bytes, waiting: bool = False):
+        """Write keys from the user's window, noting first whether they may leave a draft in the CLI's
+        input or one put aside (chat:stash, Ctrl+S; the CLI puts it back after the next prompt): text
+        CLIDA sends on its own (a compaction, review comments) would be added to it, and go with it
+        (see Desk.send_prompt). Where the keys do not tell (Ctrl+U, a picker), it counts as a draft;
+        Enter ends one. While the CLI waits for an answer (a permission prompt), keys answer that."""
+        if not waiting:
+            try:
+                self._note_keys(data.decode("utf-8", "replace"))
+            except Exception:  # the keys go to the CLI in any case; what they left is not known
+                self.draft = max(self.draft, DRAFT_UNKNOWN)
+        self.write(data)
+
+    def _note_keys(self, text: str):
+        at = 0
+        while at < len(text):
+            if text.startswith(_PASTE_START, at):
+                end = text.find(_PASTE_END, at)
+                self.draft += len(text[at + len(_PASTE_START):end if end >= 0 else len(text)])
+                at = len(text) if end < 0 else end + len(_PASTE_END)
+                continue
+            if text.startswith("\x1b\r", at):  # Esc+Enter: a new line in the input
+                self.draft += 1
+                at += 2
+                continue
+            if text[at] == "\x1b":
+                key = _ESCAPE.match(text, at).group(0)
+                if key in ("\x1b[A", "\x1bOA", "\x1b[B", "\x1bOB") and not self.draft:
+                    self.draft = DRAFT_UNKNOWN  # up or down in an empty input: a prompt from the history
+                elif key == "\x1b[3~":  # Delete
+                    self.draft = max(0, self.draft - 1)
+                at += len(key)
+                continue
+            key = text[at]
+            if key == "\r":
+                if self.draft:  # sent, or queued while Claude works
+                    self.draft = 0
+                    if self.stashed:
+                        self.stashed, self.draft = False, DRAFT_UNKNOWN
+            elif key in "\x7f\x08":  # Backspace
+                self.draft = max(0, self.draft - 1)
+            elif key == "\x03":  # Ctrl+C empties the input
+                self.draft = 0
+            elif key == "\x13":  # chat:stash: puts the draft aside, or one put aside back
+                if self.draft:
+                    self.stashed, self.draft = True, 0
+                elif self.stashed:
+                    self.stashed, self.draft = False, DRAFT_UNKNOWN
+            elif key == "\n" or key >= " ":  # Ctrl+J is a new line; the rest is text
+                self.draft += 1
+            at += 1
 
     def write(self, data: bytes):
         if not self.alive:

@@ -1891,9 +1891,10 @@ function paintContext(tab, ctx, row) {
   const running = compactRunning(job);
   btn.hidden = !ctx && !running;
   if (btn.hidden) return;
-  // The window the CLI compacts at on its own: the one CLIDA started it with, or else the CLI's own
+  // The window the CLI compacts at on its own: the one CLIDA started it with, though not past the
+  // model's own (ctx.limit, known for a model the CLI's table does not have), or else the CLI's own
   // for the model (ctx.window; see transcripts.auto_windows), or an estimate of the model's.
-  const window = ctx && (row?.window || ctx.window);
+  const window = ctx && (row?.window ? Math.min(row.window, ctx.limit || Infinity) : ctx.window);
   const pct = ctx ? Math.min(100, Math.round((ctx.tokens / window) * 100)) : 0;
   btn.dataset.level = running ? 'busy' : pct >= 80 ? 'high' : pct >= 60 ? 'mid' : 'low';
   btn.disabled = !row || running;
@@ -2120,7 +2121,7 @@ function editSessionNote(tab) {
 // A user or assistant message, with its buttons (fork from here, restore the files, add a note)
 // and the notes anchored to it.
 function withNotes(tab, item) {
-  const node = renderItem(item);
+  const node = renderItem(item, tab);
   if (item.k === 'assistant') enhanceAnswerBlocks(tab, node);
   if (!item.uid || (item.k !== 'user' && item.k !== 'assistant')) return [node];
   const wrap = el('div', `msg-wrap ${item.k}`);
@@ -2230,29 +2231,42 @@ function noteCard(tab, note, withPreview = false) {
 }
 
 // Where the context was compacted: how (by hand or by the CLI), from how many tokens to how many,
-// and the summary that replaced the conversation, folded.
-function compaction(item) {
+// and the summary that replaced the conversation, folded. The summary is loaded when first opened
+// (it can be long, and most stay shut) and kept in the tab, so a re-render shows it at once.
+function compaction(item, tab) {
   const { trigger, pre, post } = item.compact;
   const parts = [item.text];
   if (trigger === 'auto' || trigger === 'manual') parts.push(t(`compact.trigger.${trigger}`));
   if (pre && post) parts.push(`${count(pre)} → ${count(post)}`);
-  if (!item.summary) return el('div', 'divider', parts.join(' · '));
+  if (!item.summary_id || !tab) return el('div', 'divider', parts.join(' · '));
   parts.push(t('compact.summary'));
   const box = el('details', 'compaction');
-  box.dataset.key = `c${item.ts}`;
+  box.dataset.key = `c${item.summary_id}`;
   box.append(el('summary', 'divider', parts.join(' · ')));
   box.fill = () => {  // on first open; also called directly when a re-render opens it again
     if (box.dataset.filled) return;
     box.dataset.filled = '1';
-    const body = el('div', 'md compaction-body');
-    renderMarkdown(body, item.summary);
-    box.append(body);
+    const body = box.querySelector('.compaction-body') || box.appendChild(el('div', 'md compaction-body'));
+    tab.summaries ??= new Map();
+    const known = tab.summaries.get(item.summary_id);
+    if (known !== undefined) {
+      renderMarkdown(body, known);
+      return;
+    }
+    body.replaceChildren(el('div', 'loading', t('compact.loading')));
+    api('GET', `/api/sessions/${tabSession(tab)}/summaries/${item.summary_id}`).then(({ text }) => {
+      tab.summaries.set(item.summary_id, text);
+      renderMarkdown(body, text);
+    }, (e) => {
+      body.replaceChildren(el('div', 'empty-note', e.message));
+      delete box.dataset.filled;  // opened again, it tries again
+    });
   };
   box.addEventListener('toggle', () => { if (box.open) box.fill(); });
   return box;
 }
 
-function renderItem(item) {
+function renderItem(item, tab = null) {
   switch (item.k) {
     case 'user': {
       const node = el('div', 'msg user');
@@ -2272,7 +2286,7 @@ function renderItem(item) {
     case 'output':
       return el('pre', 'cmd-output', item.text);
     case 'divider':
-      return item.compact ? compaction(item) : el('div', 'divider', item.text);
+      return item.compact ? compaction(item, tab) : el('div', 'divider', item.text);
     default:
       return el('div', 'note', item.text || '');
   }

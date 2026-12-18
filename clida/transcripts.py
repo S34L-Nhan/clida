@@ -79,6 +79,9 @@ _AUTO_WINDOWS = {"mtime": None, "windows": {}}  # what auto_windows() read last
 
 TOOL_TEXT_LIMIT = 4000
 SUMMARY_TEXT_LIMIT = 60_000  # characters of a compaction's summary the history shows
+# After /compact the CLI echoes each PreCompact hook with all it printed (CLIDA's is precompact.py):
+# the history shows that it ran, not the instructions and the working state again.
+_HOOK_ECHO = re.compile(r"(PreCompact \[[^\]\n]*precompact\.py[^\]\n]*\] completed successfully: ).*?(?=\n[A-Z]\w* \[|\Z)", re.S)
 _REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>\s*", re.S)
 MAX_ITEMS = 3000
 
@@ -219,8 +222,11 @@ class Index:
             context = max(infos, key=lambda info: info["mtime"])["context"]  # the newest transcript's
             if context:
                 auto = auto_window(context["model"], autos)
-                chats[sid]["context"] = {**context, "window": auto or context_window(context["model"], peaks),
-                                         "estimated": auto is None}
+                model_window = context_window(context["model"], peaks)
+                # limit: the model's window as estimated, for a model the CLI's table does not know. The
+                # CLI compacts at a fixed window only up to it (checked with claude-haiku-4-5: 500k is 200k).
+                chats[sid]["context"] = {**context, "window": auto or model_window, "estimated": auto is None,
+                                         "limit": None if auto else model_window}
         return {"chats": chats, "today": round(cost_today, 4)}
 
     def paths(self, session_id: str) -> list:
@@ -562,6 +568,30 @@ def transcript_paths(session_id: str) -> list:
     return [str(path) for path in PROJECTS.glob(f"*/{session_id}.jsonl")]
 
 
+def _summary_text(content) -> str:
+    """The text of a compaction's summary entry, without the reminders the CLI adds to it."""
+    if isinstance(content, list):
+        content = "\n".join(_str(b.get("text")) or "" for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return _clip(_REMINDER.sub("", content).strip(), SUMMARY_TEXT_LIMIT) if isinstance(content, str) else ""
+
+
+def compact_summary(paths: list, entry_id: str):
+    """The summary of one compaction (the entry's uuid) in the chat's transcripts, or None."""
+    needle = b'"uuid":"' + entry_id.encode() + b'"'
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                for line in f:
+                    if needle not in line or b'"isCompactSummary":true' not in line:
+                        continue
+                    entry = _loads(line)
+                    if entry and entry.get("uuid") == entry_id and entry.get("isCompactSummary"):
+                        return _summary_text((entry.get("message") or {}).get("content"))
+        except OSError:
+            continue
+    return None
+
+
 def compacted_since(paths: list, since: float) -> bool:
     """Whether one of the chat's transcripts records a compaction at or after since (seconds)."""
     for path in paths:
@@ -623,6 +653,7 @@ def append_custom_title(path: str, session_id: str, title: str):
 
 # Not copied into a fork: titles, names and summaries are the original's, and cost-state would
 # count the original's cost a second time. The CLI writes these with "type" as their first key.
+_SNAPSHOT_LINE = b'"prompt_snapshot"'  # the system prompt the CLI recorded (see precompact.named_state)
 _NOT_FORKED = tuple(b'{"type":"%s"' % kind for kind in (
     b"custom-title", b"ai-title", b"agent-name", b"agent-color", b"agent-setting", b"tag", b"summary",
     b"last-prompt", b"cost-state"))
@@ -657,10 +688,12 @@ def _link_or_copy(src, dst):
         shutil.copy2(src, dst)
 
 
-def fork(path: str, message: str, before: bool, new_id: str) -> str:
+def fork(path: str, message: str, before: bool, new_id: str, snapshot=None) -> str:
     """Copy a chat up to one of its messages into a new chat new_id, as `claude --fork-session`
     would, but cut there: up to and including the message, or, with before, up to the entry the
     message follows (to write that prompt anew). Returns the new transcript's path.
+    snapshot(line) changes the lines that hold the system prompt the CLI recorded: it sends that one
+    on resume, not the one it is started with (see memory.Memory.retarget).
 
     The CLI resumes from the last entry and follows parentUuid back from it, so whatever else is
     in the copy (abandoned branches of an earlier /rewind) stays out of the conversation. The
@@ -695,7 +728,10 @@ def fork(path: str, message: str, before: bool, new_id: str) -> str:
                 if at > cut:
                     break
                 if not line.startswith(_NOT_FORKED):
-                    out.write(line.replace(old, b'"sessionId":"' + new_id.encode() + b'"'))
+                    line = line.replace(old, b'"sessionId":"' + new_id.encode() + b'"')
+                    if snapshot and _SNAPSHOT_LINE in line:
+                        line = snapshot(line)
+                    out.write(line)
         # The backups first: if they fail, no chat appears that is half there.
         if backups.is_dir():
             # Linked where the file system allows: the CLI writes a backup once and never changes it.
@@ -754,7 +790,9 @@ def _user_string_items(text: str):
         return [{"k": "command", "text": f"{command} {args}".strip()}]
     stdout = _tag(stripped, "local-command-stdout")
     if stdout is not None:
-        out = _ANSI.sub("", stdout).strip()
+        out = _HOOK_ECHO.sub(lambda m: m.group(1) + tr("CLIDAs Anweisungen und Arbeitsstand übergeben",
+                                                         "CLIDA's instructions and working state handed over"),
+                             _ANSI.sub("", stdout)).strip()
         return [{"k": "output", "text": _clip(out, TOOL_TEXT_LIMIT)}] if out else []
     bash = _tag(stripped, "bash-input")
     if bash is not None:
@@ -791,16 +829,16 @@ def _render_entry(entry: dict, items: list, tools: dict):
     content = (entry.get("message") or {}).get("content")
     if kind == "user":
         if entry.get("isCompactSummary"):
-            # The summary that replaced the conversation, under the boundary just before it.
-            if isinstance(content, list):
-                content = "\n".join(_str(b.get("text")) or "" for b in content if isinstance(b, dict) and b.get("type") == "text")
-            summary = _clip(_REMINDER.sub("", content).strip(), SUMMARY_TEXT_LIMIT) if isinstance(content, str) else ""
+            # The summary that replaced the conversation, under the boundary just before it. Only by its
+            # entry's id: the window loads it when it is opened (see compact_summary).
+            if not _summary_text(content) or not _str(uuid):
+                return
             last = items[-1] if items else None
-            if last and last.get("compact") is not None and "summary" not in last:
-                last["summary"] = summary
+            if last and last.get("compact") is not None and "summary_id" not in last:
+                last["summary_id"] = uuid
             else:
                 items.append({"k": "divider", "text": tr("Kontext komprimiert", "Context compacted"), "ts": ts,
-                              "compact": {}, "summary": summary})
+                              "compact": {}, "summary_id": uuid})
             return
         if entry.get("isMeta"):
             return
