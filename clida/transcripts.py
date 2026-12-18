@@ -66,8 +66,6 @@ _SENTRY_URL = re.compile(rb"https?://[\w.-]*sentry[\w.-]*/[\w./-]*?issues/\d+")
 _KEY = re.compile(rb"(?<![A-Za-z0-9])([A-Za-z]{2,10})-(\d{1,7})(?![\w-])")
 _NOT_SAID = (b'"isMeta":true', b'"isCompactSummary":true', b'"isSidechain":true')  # skill texts, summaries
 REFS_MAX = 300  # different references kept per transcript
-_STATUS_FENCE = re.compile(r"```clida-status[^\n]*\n(.*?)```", re.S)
-STATUS_MAX = 6000  # characters of a status card
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 TOOL_TEXT_LIMIT = 4000
@@ -214,7 +212,7 @@ class Index:
             info = {
                 "id": session_id, "path": key, "project": project, "offset": 0, "cwd": None,
                 "first_prompt": None, "created": None, "ai_title": None, "custom_title": None,
-                "summary": None, "last_prompt": None, "refs": {}, "jira": {}, "status_card": None, **_empty_usage(),
+                "summary": None, "last_prompt": None, "refs": {}, "jira": {}, **_empty_usage(),
             }
         try:
             with open(key, "rb") as f:
@@ -237,8 +235,6 @@ class Index:
             if (not line.startswith(_SKIP_PREFIXES) and (_ASSISTANT in line or (_USER in line and _TOOL_RESULT not in line))
                     and not any(flag in line for flag in _NOT_SAID)):
                 _find_refs(info, line)
-                if b"clida-status" in line and _ASSISTANT in line:
-                    _status_card(info, line)
             is_meta = line.startswith(_META_PREFIXES)
             is_usage = line.startswith(_COST_STATE) or (_ASSISTANT in line and not line.startswith(_SKIP_PREFIXES))
             need_head = info["first_prompt"] is None or info["cwd"] is None
@@ -294,19 +290,6 @@ def _find_refs(info: dict, line: bytes):
             refs[key] = 1
 
 
-def _status_card(info: dict, line: bytes):
-    """The last status card Claude wrote (a ```clida-status block, asked for by the status button)."""
-    entry = _loads(line)
-    if entry is None or entry.get("type") != "assistant" or entry.get("isSidechain"):
-        return
-    content = (entry.get("message") or {}).get("content")
-    for block in content if isinstance(content, list) else ():
-        text = _str(block.get("text")) if isinstance(block, dict) and block.get("type") == "text" else None
-        found = _STATUS_FENCE.findall(text or "")
-        if found:
-            info["status_card"] = {"text": found[-1].strip()[:STATUS_MAX], "ts": _str(entry.get("timestamp"))}
-
-
 def refs_of(infos: list, title: str, prefixes: dict) -> dict:
     """What a chat refers to, most named first: {"tickets": [[key, url]], "mrs": [url], "sentry": [url]}.
     A word like WAWI-12 counts as a ticket if its prefix is one of a Jira's (prefixes: prefix -> base
@@ -336,12 +319,6 @@ def jira_prefixes(infos) -> dict:
             for prefix in prefixes:
                 out.setdefault(prefix, base)
     return out
-
-
-def status_card(infos: list):
-    """The newest status card over a chat's transcripts."""
-    cards = [info["status_card"] for info in infos if info.get("status_card")]
-    return max(cards, key=lambda card: card.get("ts") or "") if cards else None
 
 
 # -- the archive: chats the CLI has deleted stay ------------------------------------------------

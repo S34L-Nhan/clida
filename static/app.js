@@ -1756,7 +1756,6 @@ async function loadHistory(tab, { quiet = false } = {}) {
   }
   tab.items = data.items;
   tab.truncated = data.truncated;
-  tab.statusCard = data.status_card || null;
   tab.loaded = true;
   tab.stale = false;
   if (quiet && historySignature(tab) === tab.shownSignature) {  // nothing new: leave it be
@@ -1768,7 +1767,7 @@ async function loadHistory(tab, { quiet = false } = {}) {
   revealMessage(tab);
 }
 
-const historySignature = (tab) => JSON.stringify([language(), tab.showAll, tab.truncated, tab.items, tab.notes, tab.statusCard]);
+const historySignature = (tab) => JSON.stringify([language(), tab.showAll, tab.truncated, tab.items, tab.notes]);
 
 // Where the reader is: the first message in view, and the steps and tools they unfolded.
 function historyPlace(tab) {
@@ -1813,8 +1812,6 @@ function renderHistory(tab, { keepPlace = false } = {}) {
     const live = state.terminals.has(tab.id);
     nodes.push(el('div', 'empty-note', t(live ? 'history.emptyLive' : 'history.empty')));
   }
-  const card = statusCardNode(tab);
-  if (card) nodes.unshift(card);
   // Claude's last answer, if nothing was said after it: a form under it answers its questions.
   let last = items.length - 1;
   while (last >= 0 && (items[last].k === 'tool' || items[last].k === 'thinking')) last--;
@@ -4767,27 +4764,11 @@ async function sendToChat(tab, text, { submit = true, show = !submit } = {}) {
   return true;
 }
 
-// After the turn that text starts has ended, send next: the CLI goes busy, then idle again.
-async function sendThen(tab, text, next) {
-  if (!(await sendToChat(tab, text))) return;
-  const sid = tabSession(tab);
-  let seenBusy = false;
-  for (let waited = 0; waited < 15 * 60000; waited += 1000) {
-    await sleep(1000);
-    await refreshStatus();
-    const row = state.bySession.get(sid);
-    if (!row || row.status === 'exited' || row.status === 'waiting') return;  // a question: the user goes on
-    if (row.status === 'busy') seenBusy = true;
-    else if (seenBusy && row.status === 'idle' && row.reported) break;
-  }
-  if (seenBusy) await sendToChat(tab, next);
-}
-
 // ---- the context bar: where the chat stands, what it is about, prompt macros -------------
 // Under the header of every chat: its folder's repository, branch and uncommitted files (the
 // CLI's own report of where it works, so also after EnterWorktree), the tickets, merge requests
 // and Sentry issues it names (from its transcript, see transcripts.refs_of), with each merge
-// request's state on GitLab, and the macro and status buttons.
+// request's state on GitLab, and the macro button.
 
 const CHIP_TICKETS = 3;
 const CHIP_MRS = 2;
@@ -4882,7 +4863,7 @@ function renderContextBar(tab) {
   const mrs = refs.mrs.slice(0, CHIP_MRS).map((url) => [url, mrState(url)]);
   const ownWorktree = !!tab.changesCounts?.worktree;  // the worktree bar says where it stands
   const signature = JSON.stringify([language(), refs, where, mrs, ownWorktree, session?.ghost, session?.kept,
-    state.macros?.length, !!tab.statusCard]);
+    state.macros?.length]);
   if (signature === tab.ctxSignature) return;
   tab.ctxSignature = signature;
   const bar = tab.ctxBar;
@@ -4923,13 +4904,10 @@ function renderContextBar(tab) {
   if (chips.childElementCount) parts.push(chips);
   const actions = el('span', 'ctx-actions');
   if (!session?.ghost) {
-    const statusBtn = el('button', 'btn', t(tab.statusCard ? 'card.refresh' : 'card.ask'));
-    statusBtn.title = t('card.askHint');
-    statusBtn.onclick = () => askStatusCard(tab);
     const macroBtn = el('button', 'btn', t('macro.button'));
     macroBtn.title = t('macro.hint');
     macroBtn.onclick = (ev) => macroMenu(tab, ev, macroBtn);
-    actions.append(statusBtn, macroBtn);
+    actions.append(macroBtn);
   }
   parts.push(actions);
   bar.replaceChildren(...parts);
@@ -4981,43 +4959,6 @@ async function runMacro(tab, macro) {
     return;
   }
   await sendToChat(tab, text, { submit: macro.send });
-}
-
-// ---- the status card ------------------------------------------------------------------------
-// A short state of the chat that Claude writes on request, as a ```clida-status block (the
-// server keeps the newest, see transcripts._status_card). It stays pinned on top of the history,
-// so "what is still open?" needs no new question, also after the context was compacted.
-
-function askStatusCard(tab) {
-  return sendToChat(tab, t('card.prompt'), { show: false });
-}
-
-function compactWithCard(tab) {
-  return sendThen(tab, t('card.prompt'), `/compact ${t('card.compactKeep')}`);
-}
-
-function statusCardNode(tab) {
-  const card = tab.statusCard;
-  if (!card) return null;
-  const box = el('details', 'status-card');
-  box.open = !!tab.statusCardOpen;
-  box.ontoggle = () => { tab.statusCardOpen = box.open; };
-  const summary = el('summary');
-  const when = card.ts ? new Date(card.ts) : null;
-  summary.append(icon('note'), el('span', '', t('card.title', { when: when ? `${dates().short.format(when)} ${dates().clock.format(when)}` : '' })));
-  const body = el('div', 'md status-body');
-  renderMarkdown(body, card.text);
-  const actions = el('div', 'status-actions');
-  const refresh = el('button', 'btn', t('card.refresh'));
-  refresh.onclick = () => askStatusCard(tab);
-  const compact = el('button', 'btn', t('card.compact'));
-  compact.title = t('card.compactHint');
-  compact.onclick = () => compactWithCard(tab);
-  const copy = el('button', 'btn', t('copy'));
-  copy.onclick = () => copyText(card.text, copy);
-  actions.append(refresh, compact, copy);
-  box.append(summary, body, actions);
-  return box;
 }
 
 // ---- answering Claude's questions -----------------------------------------------------------

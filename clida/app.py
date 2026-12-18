@@ -327,7 +327,6 @@ class Desk:
                 return ghost
             raise HttpError(404, tr("Chat nicht gefunden", "Chat not found"))
         rendered = transcripts.render(info["path"])
-        rendered["status_card"] = transcripts.status_card([i for i in self.index.everything() if i["id"] == session_id])
         rendered["kept"] = transcripts.is_kept(info["path"])
         return rendered
 

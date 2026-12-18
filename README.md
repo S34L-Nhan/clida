@@ -45,7 +45,6 @@ Every chat has a bar under its header:
 
 - **Where it works**: the branch (or the commit of a detached HEAD), whether that is a linked worktree, ↑ commits ahead of and ↓ behind its upstream, and files not committed yet. By the CLI's own report of its folder, so also after `EnterWorktree`. A chat in a worktree CLIDA made shows this in the worktree bar instead.
 - **What it is about**: chips for the Jira tickets, merge requests and Sentry issues the chat names, most named first, the ones in its title before all others. A word like `WAWI-1234` counts as a ticket when a Jira link in any chat has that prefix, so `UTF-8` does not. A merge request's chip shows where it stands on GitLab (through glab): ✓ approved, ✓✓ merged, ● pipeline passed, ✗ failed, ⚠ conflict, ↓ commits behind its target; hover for the details. A click opens the chip in the browser; right-click a ticket to make it the chat's title.
-- **Stand** (status): Claude writes down where the chat stands as a ```` ```clida-status ```` block: tickets and merge requests with their state, open questions (asked whom, answered?), decisions, files it made, next steps. The newest one stays pinned at the top of the history, folded. *Stand sichern und komprimieren* (save status and compact) has it written, then runs `/compact` keeping it.
 - **Makros** (macros): prompts you send again and again, see [Macros](#macros).
 
 ### Answering Claude
