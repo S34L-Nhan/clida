@@ -1,8 +1,12 @@
-"""CLIDA's working state as it was before the benchmark's first finding (commit ff4d1fe), for the
-variants that measure it (B, C in bench/retention.py): the summary was told to leave tool output out,
+"""CLIDA's texts as they were before, for the variants of bench/retention.py that measure them.
+
+B, C: before the benchmark's first finding (commit ff4d1fe): the summary was told to leave tool output out,
 and the working state to hold references rather than contents, so a subagent's report, which is only
 in the conversation, was lost. precompact.py here is that hook, unchanged (git show ff4d1fe:clida/precompact.py);
 the texts below are the German ones of clida/memory.py and clida/app.py then, word for word.
+
+D: commit 8ab2009, which kept such results with their particulars (results_*), in terse notes still: of
+what came back wrong, most had been squeezed wrong into them. Its hook is CLIDA's now, unchanged since.
 """
 
 from pathlib import Path
@@ -31,3 +35,24 @@ def update_prompt(path: str) -> str:
     return (f"Bitte bring vor dem Kompaktieren deinen Arbeitsstand in {path} auf den neuesten Stand (Ziel, "
             f"Entscheidungen mit Grund, Erledigt, nächste Schritte, offene Fragen; höchstens etwa 40 Zeilen). "
             f"Ändere sonst nichts und antworte danach nur mit „Arbeitsstand aktualisiert“.")
+
+
+def results_system_prompt(path: str) -> str:
+    return (
+        '# Arbeitsstand (CLIDA)\n'
+        'CLIDA hebt für diesen Chat einen Arbeitsstand auf: {path}\n'
+        'Damit geht es nach einer Kompaktierung des Kontexts (/compact oder automatisch) ohne Verlust weiter.\n'
+        '- Bei Aufgaben mit mehreren Schritten: anlegen und nach jedem Meilenstein aktualisieren (Lesen und Bearbeiten dieser Datei sind ohne Rückfrage erlaubt). Für eine einzelne Frage nicht nötig.\n'
+        '- In Stichpunkten, etwa 40 Zeilen: Ziel · Entscheidungen (mit Grund) · Erledigt · Ergebnisse · Nächste Schritte · Offene Fragen.\n'
+        '- Verweise statt Inhalte, wo es sich nachlesen lässt (Pfad:Zeile, Commit, Ticket); nichts, was im Code, in git oder in CLAUDE.md steht. Bestehende Punkte ändern statt anhängen, Erledigtes kürzen.\n'
+        '- Was nur im Gespräch steht und sich nicht nachlesen lässt (Ergebnisse von Subagents oder Recherchen, Auskünfte des Nutzers): unter Ergebnisse mit den wichtigsten konkreten Angaben festhalten (Zahlen, Namen, Daten, Gründe), nicht nur, dass es sie gab; dafür darf der Stand länger werden.\n'
+        '- Gehört der Stand zu einer anderen Aufgabe (etwa nach /clear), ersetze ihn.\n'
+        '- Nach einer Kompaktierung: lies ihn zuerst, dann mach weiter.\n'
+        'Der Nutzer sieht die Datei in CLIDA.'
+    ).replace("{path}", path)
+
+
+def results_update_prompt(path: str) -> str:
+    return (
+        'Bitte bring vor dem Kompaktieren deinen Arbeitsstand in {path} auf den neuesten Stand (Ziel, Entscheidungen mit Grund, Erledigt, Ergebnisse, nächste Schritte, offene Fragen). Halte unter Ergebnisse fest, was nur im Gespräch steht und danach fehlen würde (etwa Berichte von Subagents), mit den konkreten Angaben. Ändere sonst nichts und antworte danach nur mit „Arbeitsstand aktualisiert“.'
+    ).replace("{path}", path)

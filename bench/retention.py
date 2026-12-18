@@ -7,7 +7,8 @@ variants:
   B  CLIDA's compaction hook with the instructions for the summary, the working state switched off,
      in the wording before this benchmark (bench/legacy: it had tool output left out)
   C  all of it in that wording: the working state, the hooks, the state brought up to date before /compact
-  D  as C, in CLIDA's wording now (clida/precompact.py, clida/memory.py)
+  D  as C, with results that are only in the conversation kept with their particulars (8ab2009: bench/legacy)
+  E  as D, with the working state's notes as whole statements: CLIDA now (clida/precompact.py, clida/memory.py)
 In the session (bench/material): Claude has three made-up texts read by subagents, which report
 them in full; other tasks read large files in between; facts of a made-up project come up along the
 way, some changed later. Then the sources are deleted and the context compacted (as CLIDA's button
@@ -47,7 +48,7 @@ import legacy  # noqa: E402
 import material  # noqa: E402
 
 VARIANTS = {"A": "CLI allein", "B": "nur Hinweise, bisherige Fassung", "C": "Arbeitsstand, bisherige Fassung",
-            "D": "Arbeitsstand, neue Fassung"}
+            "D": "Arbeitsstand, Ergebnisse mit Angaben", "E": "Arbeitsstand, Notizen in ganzen Aussagen"}
 TURN_LIMIT = 600      # seconds a turn may take
 COMPACT_LIMIT = 900   # seconds a compaction may take
 WEIGHT = {"ja": 1.0, "teilweise": 0.5, "falsch": 0.0, "nein": 0.0}
@@ -100,12 +101,14 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
     def extra(sid):
         if variant == "A":
             return [], dict(own_memory)
-        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D"))
+        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E"))
         if variant in ("B", "C"):  # CLIDA as it was (bench/legacy): its hook, and its system prompt
             for hook in settings["hooks"]["PreCompact"][0]["hooks"]:
                 hook["command"] = hook["command"].replace(str(memory.HOOK), str(legacy.HOOK))
             if args:
                 args = [args[0], legacy.system_prompt(str(memory.DIR / f"{memory.launch_key(args)}.md"))]
+        if variant == "D" and args:  # bench/legacy: the results kept, in terse notes
+            args = [args[0], legacy.results_system_prompt(str(memory.DIR / f"{memory.launch_key(args)}.md"))]
         return args, {**settings, **own_memory}
     record = {"name": name, "variant": variant, "index": index, "compactions": compactions,
               "model": os.environ.get("ANTHROPIC_MODEL"), "started": time.time(), "prompts": [], "compacted": [],
@@ -152,9 +155,10 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
         raise RuntimeError(f"no report of {key} came back")
 
     def compact():
-        if variant in ("C", "D"):  # first the working state, as CLIDA's button does: in the wording of each
+        if variant in ("C", "D", "E"):  # first the working state, as CLIDA's button does: in each one's wording
             path = str(desk.memory.path_for(term.session_id))
-            turn("update", legacy.update_prompt(path) if variant == "C" else memory.state_update_prompt(path))
+            turn("update", {"C": legacy.update_prompt, "D": legacy.results_update_prompt,
+                            "E": memory.state_update_prompt}[variant](path))
         log(f"{name}: compact")
         desk.compact(term.id, {"update_state": False})
         begun = time.time()

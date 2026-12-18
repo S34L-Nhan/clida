@@ -34,7 +34,7 @@ TEXTS = {
             "customer_no ist veraltet und wird durch customer_id (UUID) ersetzt",
             "Cursor-Paginierung, Seitengröße Standard 50, höchstens 200",
             "Grund für Cursor statt Offset: bei rund 3 Millionen Bestellungen p95 von 4,2 Sekunden",
-            "Stornierung nur bis zum Status kommissioniert, danach Retoure über /returns",
+            "Stornierung nur, solange der Status „kommissioniert“ noch nicht erreicht ist; danach nur Retoure über /returns",
             "Fehlercode K-1043: Artikel gesperrt; K-2210: Lieferadresse außerhalb des Liefergebiets",
             "Liefergebiet nur Deutschland, Österreich, Schweiz und Luxemburg",
             "Webhooks mit HMAC-SHA256 im Header X-Kranich-Signature; bis zu 6 Wiederholungen, "

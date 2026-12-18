@@ -78,11 +78,13 @@ class PreCompact(unittest.TestCase):
 class WhatToKeep(unittest.TestCase):
     """What is only in the conversation, a subagent's report above all, is kept with its particulars:
     by the summary, in the working state, and before the compact button's compaction. Left out, as
-    the summary was told before, it was lost (bench/retention.py: 16 % of a report kept, 73 % now)."""
+    the summary was told before, it was lost (bench/retention.py: 16 % of a report kept, 72 % now). The
+    working state's notes are whole statements, and keep what is open open: terse ones had facts
+    squeezed wrong (bench/results-2026-12-18.md)."""
 
     def test_both_languages(self):
-        for lang, words in (("de", ("Subagents", "konkreten Angaben", "Ergebnisse")),
-                            ("en", ("subagents", "particulars", "results"))):
+        for lang, words in (("de", ("Subagents", "konkreten Angaben", "Ergebnisse", "ganze Aussage", "offen")),
+                            ("en", ("subagents", "particulars", "results", "whole statement", "open"))):
             with self.subTest(lang=lang):
                 original, settings._language = settings._language, lang
                 try:
@@ -90,8 +92,8 @@ class WhatToKeep(unittest.TestCase):
                     self.assertIn(words[0], keep)
                     self.assertIn(words[1], keep)
                     for text in (memory.system_prompt("/s.md"), memory.state_update_prompt("/s.md")):
-                        self.assertIn(words[2], text)
-                        self.assertIn(words[1], text)
+                        for word in words[1:]:
+                            self.assertIn(word, text)
                     self.assertIn("/s.md", memory.state_update_prompt("/s.md"))
                 finally:
                     settings._language = original
