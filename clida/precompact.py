@@ -368,7 +368,8 @@ def _text(content) -> str:
 def _reports(transcript) -> list:
     """The subagents' reports in a transcript, oldest first: (what they were asked, when, text). 2.1.352
     hands one back as a message of its own (origin.handback: a subagent in the background) or with
-    the tool's result (toolUseResult.handbackReport); before, the result's text was the report."""
+    the tool's result (toolUseResult.handbackReport); before, the result's text was the report, also
+    where the CLI records no status or no toolUseResult at all."""
     try:
         with open(transcript, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -385,7 +386,9 @@ def _reports(transcript) -> list:
             entry = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("isSidechain"):
+        # Only the conversation's own entries: the CLI also records each API request whole
+        # ("api-request-blob"), with the results again but without what came with them.
+        if not isinstance(entry, dict) or entry.get("isSidechain") or entry.get("type") not in ("user", "assistant"):
             continue
         when = entry.get("timestamp")
         origin, result = entry.get("origin"), entry.get("toolUseResult")
@@ -401,15 +404,16 @@ def _reports(transcript) -> list:
                 spec = block.get("input") if isinstance(block.get("input"), dict) else {}
                 what = spec.get("description") or str(spec.get("prompt") or "")[:80]
                 asked[block.get("id")] = " ".join(str(what).split())
-            elif block.get("type") == "tool_result" and block.get("tool_use_id") in asked and isinstance(result, dict):
+            elif block.get("type") == "tool_result" and block.get("tool_use_id") in asked:
+                result = result if isinstance(result, dict) else {}  # a CLI that records less: the text alone
                 handed = result.get("handbackReport")
                 if result.get("status") == "async_launched":  # the report comes later, under the subagent's id
                     agents[result.get("agentId")] = block["tool_use_id"]
                 elif isinstance(handed, dict) and isinstance(handed.get("text"), str):
                     found[block["tool_use_id"]] = (when, handed["text"])
-                elif result.get("status") == "completed" and not result.get("handback"):
+                elif result.get("status") in (None, "completed") and not result.get("handback") and not block.get("is_error"):
                     text = re.sub(r"\s*(agentId: [^\n]*\n?)?\s*<usage>.*?</usage>\s*$", "", _text(block.get("content")), flags=re.S)
-                    found[block["tool_use_id"]] = (when, text)
+                    found.setdefault(block["tool_use_id"], (when, text))  # never in place of a report handed back
     out = [(asked.get(key, "Subagent"), when, text.strip()) for key, (when, text) in found.items() if text.strip()]
     return sorted(out, key=lambda r: str(r[1] or ""))
 

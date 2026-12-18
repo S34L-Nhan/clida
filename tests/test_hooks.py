@@ -238,6 +238,26 @@ class SubagentReports(unittest.TestCase):
         self.assertEqual((last["event"], last["part"], last["reports"], last["of"]), ("SessionStart", "reports", 3, 3))
         self.assertEqual(self.m.handovers(self.chat), [], "not a handover")
 
+    def test_a_cli_that_records_less(self):
+        # Other CLI versions than the one measured (2.1.352): no status, or no toolUseResult at all.
+        plain = self.result("2", [{"type": "text", "text": "REPORT-OHNE-ERGEBNIS"}], None)
+        del plain["toolUseResult"]
+        failed = self.result("3", [{"type": "text", "text": "FEHLERMELDUNG"}], {})
+        failed["message"]["content"][0]["is_error"] = True
+        blob = {"type": "api-request-blob", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t4", "content": "HINWEIS STATT BERICHT"}]}}
+        handed = self.result("4", [{"type": "text", "text": "HINWEIS STATT BERICHT"}],
+                             {"status": "completed", "handback": "send", "handbackReport": {"text": "REPORT-ZURÜCKGEGEBEN"}})
+        S.write(self.chat, [S.snapshot(self.chat), self.agent("4", "zurückgegeben"), handed, blob,
+                            self.agent("1", "ohne Status"), self.result("1", [{"type": "text", "text": "REPORT-OHNE-STATUS"}], {"totalTokens": 5}),
+                            self.agent("2", "ohne Ergebnis"), plain, self.agent("3", "Fehler"), failed])
+        _, second = self.after()
+        self.assertIn("REPORT-OHNE-STATUS", second)
+        self.assertIn("REPORT-OHNE-ERGEBNIS", second)
+        self.assertNotIn("FEHLERMELDUNG", second)
+        self.assertIn("REPORT-ZURÜCKGEGEBEN", second, "the request the CLI records again is no report")
+        self.assertNotIn("HINWEIS STATT BERICHT", second)
+
     def test_the_newest_that_fit(self):
         entries = [S.snapshot(self.chat), S.user(S.sid(), "los")]
         for n in range(5):
