@@ -94,6 +94,7 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("POST", r"/api/login-ticket", "login_ticket"),
     ("DELETE", rf"/api/terminals/{SID}", "stop_terminal"),
     ("POST", rf"/api/terminals/{SID}/prompt", "send_prompt"),
+    ("POST", rf"/api/terminals/{SID}/compact", "compact"),
     ("GET", rf"/ws/terminals/{SID}", "attach"),
 ]]
 mimetypes.add_type("text/javascript", ".mjs")
@@ -446,6 +447,9 @@ class Handler(BaseHTTPRequestHandler):
                 del _TICKETS[stale]
             _TICKETS[ticket] = now + TICKET_TTL
         self._send_json(200, {"ticket": ticket})
+
+    def route_compact(self, sid):
+        self._send_json(200, self.desk.compact(sid, self._body()))
 
     def route_send_prompt(self, sid):
         body = self._body()

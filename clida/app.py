@@ -35,10 +35,19 @@ TYPED_MAX = 8_000  # characters typed in rather than pasted (see send_prompt): a
 WINDOW_TTL = 90  # seconds a window counts as open after its last request; a hidden one polls once a minute
 COMMIT_MESSAGE_MAX = 10_000  # characters of a commit message from the changes view
 COMMITTABLE = ("staged", "unstaged", "partly", "untracked")  # git states a picked file can be committed from
+COMPACT_FOCUS_MAX = 500  # characters of what a compaction from the window is to focus on
+COMPACT_TAKE_UP = 20  # seconds the CLI gets to start on a request CLIDA typed in for a compaction
+COMPACT_STATE_WAIT = 600  # seconds Claude gets to bring its working state up to date before it
+COMPACT_RUN_WAIT = 900  # seconds a compaction may take
+COMPACT_GRACE = 15  # seconds the CLI may be quiet after /compact before the transcript shows the compaction
 
 TITLES_FILE = STATE_DIR / "titles.json"
 CLI_SETTINGS = CLAUDE_HOME / "settings.json"
 RETENTION_SAFE = 365  # days of the CLI's cleanupPeriodDays from which on CLIDA does not warn
+
+
+class _CompactStopped(Exception):
+    """A compaction from the window could not go on; its text says why."""
 
 
 class HttpError(Exception):
@@ -137,6 +146,8 @@ class Desk:
         self._rewinding = set()  # chats whose files the CLI is putting back now
         self._rewinding_lock = threading.Lock()
         self._committing = threading.Lock()  # one commit or push at a time: a second would race over the index
+        self._compacting = threading.Lock()  # guards starting one: a double click must not start two
+        self._compact_seq = itertools.count(1)
         # New on every start: an open window that sees it change reloads, with the new code.
         self.boot = secrets.token_hex(6)
         self._windows = {}  # window id -> time of its last request (monotonic)
@@ -192,6 +203,8 @@ class Desk:
                 "cli_cwd": entry.get("cwd") if entry and isinstance(entry.get("cwd"), str) else None,
                 "status": term.status(entry), "exit_code": term.exit_code, "started": term.started,
                 "reported": entry is not None,  # the CLI's own report, not CLIDA's guess from its output
+                "compacting": term.compacting,
+                "memory": "--append-system-prompt" in term.argv,  # started with the working state
             })
         live_ids = {t["session_id"] for t in terminals if t["status"] != "exited"}
         external = []
@@ -993,6 +1006,99 @@ class Desk:
 
     def memory_of(self, session_id: str) -> dict:
         return {**self.memory.read(session_id), "enabled": self.settings.snapshot()["workingState"] == "on"}
+
+    def compact(self, terminal_id: str, body: dict) -> dict:
+        """Compact a running chat's context at a moment the user picks, instead of the CLI on its own
+        in the middle of a step: first Claude brings its working state up to date (a summary cannot
+        write files), then /compact, with what to focus on if given. It runs on in the server, so a
+        reload does not stop it; the terminal's row in the status says how far it is."""
+        term = self.terminals.get(terminal_id)
+        if term is None or not term.alive:
+            raise HttpError(404, tr("Diese Session läuft nicht.", "This session is not running."))
+        focus = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(body.get("focus") or "")).split())[:COMPACT_FOCUS_MAX]
+        # Only a CLI started with the working state has the file named and may write it unasked.
+        update = body.get("update_state") is not False and "--append-system-prompt" in term.argv
+        with self._compacting:
+            if term.compacting and term.compacting["phase"] in ("state", "compact"):
+                raise HttpError(409, tr("Dieser Chat wird schon kompaktiert.", "This chat is being compacted already."))
+            if not self._cli_idle(term):
+                raise HttpError(409, tr("Die CLI ist gerade nicht bereit (sie arbeitet oder wartet auf eine Antwort); "
+                                        "bitte gleich noch einmal.",
+                                        "The CLI is not ready right now (it is working or waiting for an answer); "
+                                        "please try again in a moment."))
+            term.compacting = {"id": next(self._compact_seq), "phase": "state" if update else "compact",
+                               "error": None, "at": time.time()}
+        threading.Thread(target=self._compact_run, args=(term, focus, update), name="compact", daemon=True).start()
+        return {"compacting": term.compacting}
+
+    def _compact_run(self, term, focus: str, update: bool):
+        job = term.compacting
+        try:
+            if update:
+                path = self.memory.path_for(term.session_id)
+                self._await_turn(term, tr(
+                    f"Bitte bring vor dem Kompaktieren deinen Arbeitsstand in {path} auf den neuesten Stand (Ziel, "
+                    f"Entscheidungen mit Grund, Erledigt, nächste Schritte, offene Fragen; höchstens etwa 40 Zeilen). "
+                    f"Ändere sonst nichts und antworte danach nur mit „Arbeitsstand aktualisiert“.",
+                    f"Before the compaction, please bring your working state in {path} up to date (goal, decisions "
+                    f"and why, done, next steps, open questions; about 40 lines at most). Change nothing else, and "
+                    f"then answer only with \"Working state updated\"."), COMPACT_STATE_WAIT)
+                term.compacting = job = {**job, "phase": "compact", "at": time.time()}
+            since = time.time()
+            # Done when the transcript records it: the CLI need not report a compaction as busy.
+            self._await_turn(term, "/compact " + focus if focus else "/compact", COMPACT_RUN_WAIT,
+                             done=lambda: transcripts.compacted_since(transcripts.transcript_paths(term.session_id), since))
+            term.compacting = {**job, "phase": "done", "at": time.time()}
+        except _CompactStopped as e:
+            term.compacting = {**job, "phase": "failed", "error": str(e), "at": time.time()}
+        except HttpError as e:
+            # 409: send_prompt found the CLI busy (its text speaks of the changes view's comments).
+            message = e.message if e.status != 409 else tr("Die CLI war nicht bereit; bitte gleich noch einmal kompaktieren.",
+                                                           "The CLI was not ready; please compact again in a moment.")
+            term.compacting = {**job, "phase": "failed", "error": message, "at": time.time()}
+        except Exception as e:  # a thread of its own: nobody else would hear of it
+            term.compacting = {**job, "phase": "failed", "error": str(e), "at": time.time()}
+
+    def _await_turn(self, term, text: str, limit: float, done=None):
+        """Send text into the CLI, then wait until it is done with it: idle again, after it took it up,
+        or, with done, until done() says so (checked every 2 s). Stops when it waits for the user (a
+        permission prompt, a question) or ends."""
+        sent = time.time()
+        self.send_prompt(term.id, text)
+        taken = False
+        deadline = time.monotonic() + COMPACT_TAKE_UP
+        quiet = None  # since when the CLI is idle again without done() saying so
+        checked = 0.0
+        while True:
+            time.sleep(0.5)
+            if not term.alive:
+                raise _CompactStopped(tr("Die CLI wurde beendet.", "The CLI ended."))
+            if done and time.monotonic() - checked >= 2:
+                checked = time.monotonic()
+                if done():
+                    return
+            entry = registry.running().get(term.pid)
+            status = registry.cli_status(entry) if entry else None
+            changed = entry and (entry.get("statusUpdatedAt") or 0) / 1000 > sent
+            if status == "waiting":
+                raise _CompactStopped(tr("Claude wartet auf eine Antwort von dir; danach bitte noch einmal kompaktieren.",
+                                         "Claude waits for an answer from you; please compact again after it."))
+            if status == "busy":
+                quiet = None
+                if not taken:
+                    taken = True
+                    deadline = time.monotonic() + limit
+            elif status == "idle" and (taken or changed):
+                if done is None:
+                    return
+                quiet = quiet or time.monotonic()
+                if time.monotonic() - quiet > COMPACT_GRACE and not done():
+                    raise _CompactStopped(tr("Die CLI hat nicht kompaktiert; ihre Meldung steht im Terminal.",
+                                             "The CLI did not compact; its message is in the terminal."))
+            if time.monotonic() > deadline:
+                raise _CompactStopped(tr("Die CLI ist nicht rechtzeitig fertig geworden; abgebrochen.",
+                                         "The CLI did not finish in time; given up.") if taken else
+                                      tr("Die CLI hat die Eingabe nicht aufgenommen.", "The CLI did not take the input up."))
 
     # -- notes (private: never written to a terminal or a transcript) ------------------------
 

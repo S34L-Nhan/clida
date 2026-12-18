@@ -101,6 +101,8 @@ class Terminal:
         self.id = str(uuid.uuid4())   # key for tabs and websockets
         self.session_id = session_id  # follows /clear and /resume inside the CLI
         self.uploads = uploads        # the folder passed with --add-dir
+        self.argv = argv              # what the CLI was started with
+        self.compacting = None        # the compaction CLIDA runs in it (see Desk.compact), or its outcome
         self.cwd = cwd
         self.started = time.time()
         self.last_output = 0.0

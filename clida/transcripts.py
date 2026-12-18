@@ -67,6 +67,11 @@ _KEY = re.compile(rb"(?<![A-Za-z0-9])([A-Za-z]{2,10})-(\d{1,7})(?![\w-])")
 _NOT_SAID = (b'"isMeta":true', b'"isCompactSummary":true', b'"isSidechain":true')  # skill texts, summaries
 REFS_MAX = 300  # different references kept per transcript
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+CONTEXT_KEYS = USAGE_KEYS[:3]  # what a request sends: the context at that point
+_COMPACTED = b'"subtype":"compact_boundary"'
+# The CLI writes no context window down. A model that ever had more than the smaller one in context
+# has the larger one (a [1m] model, or a plan that gives it); otherwise the smaller one is assumed.
+WINDOWS = (200_000, 1_000_000)
 
 TOOL_TEXT_LIMIT = 4000
 MAX_ITEMS = 3000
@@ -197,7 +202,17 @@ class Index:
             # its first figure may count again here; capped at the chat's cost, it cannot grow past it.
             cost_today = sum(min(sum(info["cost_days"].get(today, 0) for info in infos), usage_of(infos)["cost"])
                              for infos in by_id.values())
-        return {"chats": {sid: usage_of(infos) for sid, infos in by_id.items()}, "today": round(cost_today, 4)}
+            peaks = {}
+            for info in self._files.values():
+                for model, peak in info["peaks"].items():
+                    peaks[model] = max(peaks.get(model, 0), peak)
+        chats = {}
+        for sid, infos in by_id.items():
+            chats[sid] = usage_of(infos)
+            context = max(infos, key=lambda info: info["mtime"])["context"]  # the newest transcript's
+            if context:
+                chats[sid]["context"] = {**context, "window": context_window(context["model"], peaks)}
+        return {"chats": chats, "today": round(cost_today, 4)}
 
     def paths(self, session_id: str) -> list:
         """Every transcript of this session; resuming from another folder can leave a second one."""
@@ -237,8 +252,9 @@ class Index:
                 _find_refs(info, line)
             is_meta = line.startswith(_META_PREFIXES)
             is_usage = line.startswith(_COST_STATE) or (_ASSISTANT in line and not line.startswith(_SKIP_PREFIXES))
+            is_compacted = _COMPACTED in line and not line.startswith(_SKIP_PREFIXES)
             need_head = info["first_prompt"] is None or info["cwd"] is None
-            if not is_meta and not is_usage and (not need_head or line.startswith(_SKIP_PREFIXES)):
+            if not is_meta and not is_usage and not is_compacted and (not need_head or line.startswith(_SKIP_PREFIXES)):
                 continue
             entry = _loads(line)
             if entry is None:
@@ -257,6 +273,11 @@ class Index:
                 info["summary"] = _str(entry.get("summary")) or info["summary"]
             elif kind == "last-prompt":
                 info["last_prompt"] = (_str(entry.get("lastPrompt")) or "")[:300] or info["last_prompt"]
+            elif kind == "system" and entry.get("subtype") == "compact_boundary":
+                # Compacted: the context is the summary now, until the next answer says more.
+                post = (entry.get("compactMetadata") or {}).get("postTokens")
+                if isinstance(post, int) and isinstance(info.get("context"), dict):
+                    info["context"] = {**info["context"], "tokens": post}
             elif kind == "relocated":
                 # The CLI went into a worktree (EnterWorktree) or back, and moved the transcript to that
                 # folder's project: the chat works there now, and resuming there goes on with it.
@@ -442,8 +463,10 @@ def prompt_history() -> dict:
 def _empty_usage() -> dict:
     # tokens: summed over the API messages of the chat; cost: the CLI's own figure (cost-state),
     # also split by local day. cost_last, last_msg and last_day carry over between incremental reads.
+    # context: the tokens in context after the last answer, and its model; peaks: the most each model
+    # ever had in context (see WINDOWS).
     return {"tokens": dict.fromkeys(USAGE_KEYS, 0), "cost": 0.0, "cost_days": {},
-            "cost_last": 0.0, "last_msg": None, "last_day": None}
+            "cost_last": 0.0, "last_msg": None, "last_day": None, "context": None, "peaks": {}}
 
 
 def _local_day(timestamp) -> str:
@@ -467,6 +490,11 @@ def _count_usage(info: dict, entry: dict):
             value = usage.get(key)
             if isinstance(value, int):
                 info["tokens"][key] += value
+        context = sum(v for v in (usage.get(key) for key in CONTEXT_KEYS) if isinstance(v, int))
+        model = _str(message.get("model"))
+        if context and model and model != "<synthetic>":  # <synthetic>: an error the CLI wrote itself
+            info["context"] = {"tokens": context, "model": model}
+            info["peaks"][model] = max(info["peaks"].get(model, 0), context)
         return
     # cost-state: the chat's running total, written now and then. A resumed chat carries it on
     # (checked with claude --resume: same total, same startTime), so only the growth counts.
@@ -479,6 +507,41 @@ def _count_usage(info: dict, entry: dict):
         info["cost"] += delta
         day = info["last_day"] or "?"
         info["cost_days"][day] = info["cost_days"].get(day, 0) + delta
+
+
+def context_window(model: str, peaks: dict) -> int:
+    """The context window of model, as far as the transcripts tell (see WINDOWS)."""
+    peak = peaks.get(model, 0)
+    return next((size for size in WINDOWS if peak <= size), WINDOWS[-1])
+
+
+def transcript_paths(session_id: str) -> list:
+    """The session's transcripts, straight from disk: also one the index has not seen yet."""
+    if not SESSION_ID.fullmatch(session_id or ""):
+        return []
+    return [str(path) for path in PROJECTS.glob(f"*/{session_id}.jsonl")]
+
+
+def compacted_since(paths: list, since: float) -> bool:
+    """Whether one of the chat's transcripts records a compaction at or after since (seconds)."""
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                f.seek(max(0, os.path.getsize(path) - 4 * 1024 * 1024))  # the end: it was just now
+                data = f.read()
+        except OSError:
+            continue
+        for line in data.split(b"\n"):
+            if _COMPACTED not in line:
+                continue
+            entry = _loads(line)
+            try:
+                when = datetime.datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+            except (TypeError, KeyError, ValueError, AttributeError):
+                continue
+            if entry.get("subtype") == "compact_boundary" and when >= since - 5:
+                return True
+    return False
 
 
 def usage_of(infos: list) -> dict:

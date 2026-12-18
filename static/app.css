@@ -806,6 +806,35 @@ body.mr-dragging, body.mr-dragging * { user-select: none !important; -webkit-use
 .session-note > svg { width: 16px; height: 16px; flex: none; margin-top: 3px; color: var(--warn); }
 .session-note .md { flex: 1; min-width: 0; }
 .session-note .note-editor { flex: 1; margin: 2px 0; cursor: auto; }
+/* How full the context is (see paintContext); a click compacts it. */
+.ctx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex: none;
+}
+.ctx-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.ctx-btn:disabled { cursor: default; }
+.ctx-meter { width: 36px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--border); }
+.ctx-fill { display: block; height: 100%; background: var(--muted); }
+.ctx-btn[data-level="mid"] .ctx-fill { background: var(--warn); }
+.ctx-btn[data-level="mid"] .ctx-label { color: var(--warn); }
+.ctx-btn[data-level="high"] .ctx-fill { background: var(--danger); }
+.ctx-btn[data-level="high"] .ctx-label { color: var(--danger-text); }
+.ctx-btn[data-level="busy"] .ctx-fill { width: 40% !important; background: var(--accent); animation: ctx-busy 1.2s ease-in-out infinite alternate; }
+@keyframes ctx-busy { from { transform: translateX(-40%); } to { transform: translateX(190%); } }
+#ask-text .ask-input { display: block; margin-top: 12px; }
+
 /* Claude's working state (see renderMemory): one line, or opened below it. */
 .memory-bar {
   flex: none;
