@@ -17,7 +17,7 @@ import traceback
 
 from pathlib import Path
 
-from . import CLAUDE_HOME, STATE_DIR
+from . import CLAUDE_HOME, STATE_DIR, precompact
 from .lru import Lru
 from .settings import tr
 
@@ -27,7 +27,7 @@ PROJECTS = CLAUDE_HOME / "projects"
 ARCHIVE = STATE_DIR / "archive"
 HISTORY_FILE = CLAUDE_HOME / "history.jsonl"  # every prompt typed, with its session id: kept by the CLI for good
 INDEX_FILE = STATE_DIR / "index.json"
-INDEX_VERSION = 7
+INDEX_VERSION = 8
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # Metadata entries are written with "type" as their first key.
@@ -74,6 +74,11 @@ _COMPACTED = b'"subtype":"compact_boundary"'
 # model's window is estimated: one that ever had more than the smaller in context has the larger
 # (a [1m] model, or a plan that gives it); otherwise the smaller one is assumed.
 WINDOWS = (200_000, 1_000_000)
+# Where the CLI may compact on its own, as a share of its window: not only near the end of it. It
+# compacted this chat's predecessor at 80 % (317,572 of 400,000 tokens, after a pause; 2.1.352), and
+# its config knows a threshold in percent (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE). A chat's own last
+# automatic compaction, if earlier, says more (see "auto_pre").
+EARLY = 0.8
 CLI_CONFIG = (CLAUDE_HOME / ".claude.json") if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
 _AUTO_WINDOWS = {"mtime": None, "windows": {}}  # what auto_windows() read last
 
@@ -219,14 +224,18 @@ class Index:
         chats = {}
         for sid, infos in by_id.items():
             chats[sid] = usage_of(infos)
-            context = max(infos, key=lambda info: info["mtime"])["context"]  # the newest transcript's
+            newest = max(infos, key=lambda info: info["mtime"])
+            context = newest["context"]  # the newest transcript's
             if context:
                 auto = auto_window(context["model"], autos)
                 model_window = context_window(context["model"], peaks)
                 # limit: the model's window as estimated, for a model the CLI's table does not know. The
                 # CLI compacts at a fixed window only up to it (checked with claude-haiku-4-5: 500k is 200k).
+                # early, auto_pre: from where it may compact on its own (see EARLY).
+                last = newest.get("auto_pre") or {}
                 chats[sid]["context"] = {**context, "window": auto or model_window, "estimated": auto is None,
-                                         "limit": None if auto else model_window}
+                                         "limit": None if auto else model_window, "early": EARLY,
+                                         "auto_pre": last.get("tokens") if last.get("model") == context["model"] else None}
         return {"chats": chats, "today": round(cost_today, 4)}
 
     def paths(self, session_id: str) -> list:
@@ -290,7 +299,11 @@ class Index:
                 info["last_prompt"] = (_str(entry.get("lastPrompt")) or "")[:300] or info["last_prompt"]
             elif kind == "system" and entry.get("subtype") == "compact_boundary":
                 # Compacted: the context is the summary now, until the next answer says more.
-                post = (entry.get("compactMetadata") or {}).get("postTokens")
+                meta = entry.get("compactMetadata") or {}
+                info["compacted_at"] = _epoch_of(entry.get("timestamp")) or info.get("compacted_at")
+                post, pre = meta.get("postTokens"), meta.get("preTokens")
+                if meta.get("trigger") == "auto" and isinstance(pre, int) and isinstance(info.get("context"), dict):
+                    info["auto_pre"] = {"tokens": pre, "model": info["context"]["model"]}
                 if isinstance(post, int) and isinstance(info.get("context"), dict):
                     info["context"] = {**info["context"], "tokens": post}
             elif kind == "relocated":
@@ -480,8 +493,10 @@ def _empty_usage() -> dict:
     # also split by local day. cost_last, last_msg and last_day carry over between incremental reads.
     # context: the tokens in context after the last answer, and its model; peaks: the most each model
     # ever had in context (see WINDOWS).
+    # auto_pre: the tokens and model at the last compaction the CLI did on its own.
     return {"tokens": dict.fromkeys(USAGE_KEYS, 0), "cost": 0.0, "cost_days": {},
-            "cost_last": 0.0, "last_msg": None, "last_day": None, "context": None, "peaks": {}}
+            "cost_last": 0.0, "last_msg": None, "last_day": None, "context": None, "peaks": {}, "auto_pre": None,
+            "compacted_at": None}
 
 
 def _local_day(timestamp) -> str:
@@ -681,27 +696,9 @@ def _line_of(path: str, uuid: str, until=None):
     return found
 
 
-def _link_or_copy(src, dst):
-    try:
-        os.link(src, dst)
-    except OSError:
-        shutil.copy2(src, dst)
-
-
-def fork(path: str, message: str, before: bool, new_id: str, snapshot=None) -> str:
-    """Copy a chat up to one of its messages into a new chat new_id, as `claude --fork-session`
-    would, but cut there: up to and including the message, or, with before, up to the entry the
-    message follows (to write that prompt anew). Returns the new transcript's path.
-    snapshot(line) changes the lines that hold the system prompt the CLI recorded: it sends that one
-    on resume, not the one it is started with (see memory.Memory.retarget).
-
-    The CLI resumes from the last entry and follows parentUuid back from it, so whatever else is
-    in the copy (abandoned branches of an earlier /rewind) stays out of the conversation. The
-    chat's file backups are copied too: the changes view and /rewind of the fork use them.
-    Line by line, as the CLI wrote them: a transcript can be large.
-    """
-    if not SESSION_ID.fullmatch(new_id):
-        raise ValueError(f"not a session id: {new_id}")
+def _cut(path: str, message: str, before: bool) -> tuple:
+    """(offset, entry) where a fork at message ends (see fork): after the message, or with before
+    after the entry it follows. LookupError, NoParent or ValueError as fork raises them."""
     found = _line_of(path, message)
     if found is None:
         raise LookupError(message)
@@ -713,7 +710,116 @@ def fork(path: str, message: str, before: bool, new_id: str, snapshot=None) -> s
         found = _line_of(path, parent, until=cut - 1)
         if found is None:
             raise NoParent(parent)
-        cut = found[0]
+    return found
+
+
+def _epoch_of(timestamp):
+    try:
+        return datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+_UUIDS = re.compile(rb'"uuid":"([0-9a-f-]{36})"')
+
+
+def state_at(path: str, message: str, before: bool, folder: str, now: str):
+    """What the chat's working state held where a fork at message ends (see fork): (bytes, or None
+    if there was no file then; the time of that message), from the CLI's backups of the files its
+    tools change (file-history; what /rewind restores). None if the transcript says nothing of it
+    after that point: the file as it is now (now, its path) is that state.
+
+    Before each prompt the CLI records the backup of every file its tools touched, as it is then
+    (entries "file-history-snapshot" for that prompt). The first such record after the cut that
+    has the state file (the one the system prompt named at the cut, or the one it uses now) holds it
+    as it was at the cut; a record for a message before the cut (an update during that turn) does
+    not count."""
+    cut, entry = _cut(path, message, before)
+    pattern = precompact.state_pattern(folder)
+    seen, named, cwd = set(), None, None
+    with open(path, "rb") as f:
+        at = 0
+        for line in f:
+            at += len(line)
+            if at <= cut:
+                seen.update(m.decode() for m in _UUIDS.findall(line))
+                key = precompact._snapshot_key(line, pattern)
+                if key is not None:
+                    named = key
+                if cwd is None and b'"cwd":"' in line:
+                    cwd = _str((_loads(line) or {}).get("cwd"))
+                continue
+            if not line.startswith(_SNAPSHOT):
+                continue
+            record = _loads(line) or {}
+            if record.get("messageId") in seen:
+                continue
+            snapshot = record.get("snapshot") if isinstance(record.get("snapshot"), dict) else {}
+            backups = snapshot.get("trackedFileBackups")
+            targets = {os.path.normpath(now)} | ({os.path.join(folder, named + ".md")} if named else set())
+            for key, backup in (backups.items() if isinstance(backups, dict) else ()):
+                backup = backup if isinstance(backup, dict) else {}
+                parent = _str(backup.get("realParentDir"))
+                full = key if os.path.isabs(key) else os.path.join(parent, os.path.basename(key)) if parent \
+                    else os.path.join(cwd or "", key)
+                if os.path.normpath(full) not in targets:
+                    continue
+                when = _epoch_of(entry.get("timestamp"))
+                name = _str(backup.get("backupFileName"))
+                if not name:
+                    return None, when  # the file was not there yet
+                try:
+                    return (FILE_HISTORY / Path(path).stem / name).read_bytes(), when
+                except OSError:
+                    return None  # the backup is gone: the file as it is now, as before
+    return None
+
+
+def patch_lines(path: str, needles, change) -> int:
+    """Change lines of a transcript where they lie, without rewriting the file: each whole line that
+    holds one of needles (bytes) becomes change(line), if that has the same length (else it stays).
+    The CLI may be appending to the file meanwhile; bytes written over in place leave its appends
+    alone, and a line it has not ended yet stays as it is. Returns how many."""
+    edits = []
+    with open(path, "rb") as f:
+        at = 0
+        for line in f:
+            if line.endswith(b"\n") and any(needle in line for needle in needles):
+                new = change(line)
+                if new != line and len(new) == len(line):
+                    edits.append((at, new))
+            at += len(line)
+    if edits:
+        with open(path, "r+b") as f:
+            for at, new in edits:
+                f.seek(at)
+                f.write(new)
+    return len(edits)
+
+
+def _link_or_copy(src, dst):
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def fork(path: str, message: str, before: bool, new_id: str, change=None) -> str:
+    """Copy a chat up to one of its messages into a new chat new_id, as `claude --fork-session`
+    would, but cut there: up to and including the message, or, with before, up to the entry the
+    message follows (to write that prompt anew). Returns the new transcript's path.
+    change(line) changes each line as it is copied: the fork's working state is its own, and its
+    conversation and the system prompt the CLI recorded (which it sends on resume, not the one it is
+    started with) name that one (see memory.Memory.moved).
+
+    The CLI resumes from the last entry and follows parentUuid back from it, so whatever else is
+    in the copy (abandoned branches of an earlier /rewind) stays out of the conversation. The
+    chat's file backups are copied too: the changes view and /rewind of the fork use them.
+    Line by line, as the CLI wrote them: a transcript can be large.
+    """
+    if not SESSION_ID.fullmatch(new_id):
+        raise ValueError(f"not a session id: {new_id}")
+    cut, _ = _cut(path, message, before)
     old = b'"sessionId":"' + Path(path).stem.encode() + b'"'
     # Next to the original, in the CLI's projects also for a chat only the archive still has.
     target = (PROJECTS / Path(path).parent.name if is_kept(path) else Path(path).parent) / (new_id + ".jsonl")
@@ -729,8 +835,8 @@ def fork(path: str, message: str, before: bool, new_id: str, snapshot=None) -> s
                     break
                 if not line.startswith(_NOT_FORKED):
                     line = line.replace(old, b'"sessionId":"' + new_id.encode() + b'"')
-                    if snapshot and _SNAPSHOT_LINE in line:
-                        line = snapshot(line)
+                    if change:
+                        line = change(line)
                     out.write(line)
         # The backups first: if they fail, no chat appears that is half there.
         if backups.is_dir():

@@ -21,7 +21,10 @@ UPLOADS = STATE_DIR / "uploads"  # files dropped into a session, one folder per 
 VIEWER_BACKLOG_BYTES = 8 * 1024 * 1024  # a tab further behind than this is dropped and reconnects
 EXITED_TTL = 600  # seconds an exited terminal waits for a tab that has not seen its end yet
 DRAFT_UNKNOWN = 1 << 20  # a draft of a length the keys do not tell (from the history, or a stash put back)
-_ESCAPE = re.compile(r"\x1b(?:\[[0-9;?<>=]*[ -/]*[@-~]|O.|.)?", re.S)  # one key or report a terminal sends
+# One key or report a terminal sends: CSI, SS3, a whole string (OSC, DCS, APC, PM, SOS, up to BEL or
+# ST: how the window's terminal answers the CLI's queries, as the color OSC 11 asks for at start),
+# or ESC and one character (Alt with a key: ESC P alone is Alt+Shift+P, no string).
+_ESCAPE = re.compile(r"\x1b(?:\[[0-9;?<>=]*[ -/]*[@-~]|O.|[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)|.)?", re.S)
 _PASTE_START, _PASTE_END = "\x1b[200~", "\x1b[201~"
 
 # Variables that would make the child think it runs inside this server's own Claude session.
@@ -123,6 +126,9 @@ class Terminal:
         self.compacting = None        # the compaction CLIDA runs in it (see Desk.compact), or its outcome
         self.draft = 0                # characters the user may have left in the CLI's input (see typed)
         self.stashed = False          # whether they put a draft aside, which the CLI puts back after a prompt
+        # Keys from the window, and text CLIDA sends (Desk.send_prompt), one at a time: a key between
+        # the check for a draft and the Enter that sends would go with it.
+        self.input_lock = threading.RLock()
         self.cwd = cwd
         self.started = time.time()
         self.last_output = 0.0
@@ -214,12 +220,13 @@ class Terminal:
         CLIDA sends on its own (a compaction, review comments) would be added to it, and go with it
         (see Desk.send_prompt). Where the keys do not tell (Ctrl+U, a picker), it counts as a draft;
         Enter ends one. While the CLI waits for an answer (a permission prompt), keys answer that."""
-        if not waiting:
-            try:
-                self._note_keys(data.decode("utf-8", "replace"))
-            except Exception:  # the keys go to the CLI in any case; what they left is not known
-                self.draft = max(self.draft, DRAFT_UNKNOWN)
-        self.write(data)
+        with self.input_lock:
+            if not waiting:
+                try:
+                    self._note_keys(data.decode("utf-8", "replace"))
+                except Exception:  # the keys go to the CLI in any case; what they left is not known
+                    self.draft = max(self.draft, DRAFT_UNKNOWN)
+            self.write(data)
 
     def _note_keys(self, text: str):
         at = 0

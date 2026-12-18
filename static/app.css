@@ -831,7 +831,8 @@ body.mr-dragging, body.mr-dragging * { user-select: none !important; -webkit-use
 }
 .ctx-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .ctx-btn:disabled { cursor: default; }
-.ctx-meter { width: 36px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--border); }
+.ctx-meter { position: relative; width: 36px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--border); }
+.ctx-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text); opacity: 0.55; }
 .ctx-fill { display: block; height: 100%; background: var(--muted); }
 .ctx-btn[data-level="mid"] .ctx-fill { background: var(--warn); }
 .ctx-btn[data-level="mid"] .ctx-label { color: var(--warn); }
@@ -869,6 +870,7 @@ body.mr-dragging, body.mr-dragging * { user-select: none !important; -webkit-use
 .memory-title { font-weight: 600; flex: none; }
 .memory-preview { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
 .memory-meta { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; }
+.memory-warn { flex: none; color: var(--danger-text); font-size: 12px; font-weight: 600; }
 .memory-body { padding: 0 20px 10px 66px; }
 .msg-wrap { position: relative; }
 .msg-wrap.found { animation: found 2.4s ease-out; border-radius: 10px; }

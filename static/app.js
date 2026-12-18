@@ -1167,8 +1167,10 @@ function buildView(tab) {
   // How full the context is, as a meter; a click compacts it (see compactTab).
   const ctxBtn = el('button', 'ctx-btn');
   const ctxFill = el('span', 'ctx-fill');
+  const ctxTick = el('span', 'ctx-tick');  // from here the CLI may compact on its own (see paintContext)
+  ctxTick.hidden = true;
   const ctxMeter = el('span', 'ctx-meter');
-  ctxMeter.append(ctxFill);
+  ctxMeter.append(ctxFill, ctxTick);
   const ctxLabel = el('span', 'ctx-label');
   ctxBtn.append(ctxMeter, ctxLabel);
   ctxBtn.hidden = true;
@@ -1210,7 +1212,7 @@ function buildView(tab) {
   root.append(head, worktreeBar, ctxBar, sessionNote, memoryBar, body);
   $('#views').append(root);
   Object.assign(tab, { root, title, meta, widthCtl, widthRange, histBtn, termBtn, changesBtn, refresh, attach, noteBtn,
-    moveBtn, resume, stop, ctxBtn, ctxFill, ctxLabel, worktreeBar, ctxBar, sessionNote, memoryBar, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
+    moveBtn, resume, stop, ctxBtn, ctxFill, ctxTick, ctxLabel, worktreeBar, ctxBar, sessionNote, memoryBar, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
   labelView(tab);
 }
 
@@ -1896,13 +1898,20 @@ function paintContext(tab, ctx, row) {
   // for the model (ctx.window; see transcripts.auto_windows), or an estimate of the model's.
   const window = ctx && (row?.window ? Math.min(row.window, ctx.limit || Infinity) : ctx.window);
   const pct = ctx ? Math.min(100, Math.round((ctx.tokens / window) * 100)) : 0;
-  btn.dataset.level = running ? 'busy' : pct >= 80 ? 'high' : pct >= 60 ? 'mid' : 'low';
+  // The CLI compacts on its own well before the end of its window (ctx.early of it, or where it did
+  // last time in this chat, if earlier; see transcripts.EARLY): the mark, and the colors count to it.
+  const early = ctx ? Math.min(window * (ctx.early || 1), ctx.auto_pre || Infinity) : 0;
+  const near = ctx ? ctx.tokens / early : 0;
+  btn.dataset.level = running ? 'busy' : near >= 0.9 ? 'high' : near >= 0.7 ? 'mid' : 'low';
   btn.disabled = !row || running;
   tab.ctxFill.style.width = `${pct}%`;
+  tab.ctxTick.hidden = !ctx || early >= window;
+  tab.ctxTick.style.left = `${Math.round((early / window) * 100)}%`;
   tab.ctxLabel.textContent = running ? t(`compact.phase.${job.phase}`) : t('context.percent', { pct });
   const kind = row?.window ? 'figuresSet' : ctx?.estimated ? 'figures' : 'figuresAuto';
   const figures = ctx ? t(`context.${kind}`, { tokens: count(ctx.tokens), window: count(window), pct, model: ctx.model }) : '';
-  btn.title = running ? t(`compact.phase.${job.phase}`) : `${figures} ${t(row ? 'context.click' : 'context.notRunning')}`;
+  const soon = ctx && early < window ? ` ${t('context.early', { early: count(early), pct: Math.round((early / window) * 100) })}` : '';
+  btn.title = running ? t(`compact.phase.${job.phase}`) : `${figures}${soon} ${t(row ? 'context.click' : 'context.notRunning')}`;
 }
 
 async function compactTab(tab) {
@@ -1945,7 +1954,7 @@ function announceCompaction(row) {
   if (state.compactions.has(key)) return;
   state.compactions.add(key);
   if (Date.now() / 1000 - job.at > 60) return;
-  toast(job.phase === 'done' ? t('compact.done') : t('compact.failed', { error: job.error }));
+  toast(job.phase !== 'done' ? t('compact.failed', { error: job.error }) : job.note === 'auto' ? t('compact.doneAuto') : t('compact.done'));
   const tab = state.tabs.find((each) => each.id === row.id || tabSession(each) === row.session_id);
   if (tab && job.phase === 'done') {
     loadMemory(tab);
@@ -1981,16 +1990,22 @@ function renderMemory(tab) {
     return;
   }
   const open = store.get('memoryOpen', false);
-  const shown = JSON.stringify([language(), open, data.text, data.mtime]);
+  const shown = JSON.stringify([language(), open, data.text, data.mtime, data.handover]);
   if (shown === tab.memoryShown) return;  // unchanged: it keeps where it is scrolled to
   tab.memoryShown = shown;
   bar.hidden = false;
   bar.classList.toggle('open', open);
   const head = el('button', 'memory-head');
   head.type = 'button';
-  head.title = t('memory.tooltip', { path: data.path });
+  // How it went into the last compaction (the hook's own report, see Desk._handover).
+  const handover = data.handover;
+  const lost = handover && handover.status !== 'ok';
+  head.title = [t('memory.tooltip', { path: data.path }),
+    handover?.status === 'ok' ? t('memory.handover', { time: timeLabel(handover.at) }) : '',
+    lost ? t(`memory.handover.${handover.status}`, { time: timeLabel(handover.at), error: handover.error || '' }) : ''].filter(Boolean).join('\n');
   head.setAttribute('aria-expanded', String(open));
   head.append(icon(open ? 'chevronDown' : 'chevronRight'), icon('memory'), el('span', 'memory-title', t('memory.title')));
+  if (lost) head.append(el('span', 'memory-warn', t('memory.notHandedOver')));
   if (!open) head.append(el('span', 'memory-preview', memoryPreview(text)));
   head.append(el('span', 'memory-meta', t('memory.updated', { time: timeLabel(data.mtime) })));
   head.onclick = () => {

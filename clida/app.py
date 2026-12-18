@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import uuid
 from pathlib import Path
 
@@ -40,6 +41,7 @@ COMPACT_TAKE_UP = 20  # seconds the CLI gets to start on a request CLIDA typed i
 COMPACT_STATE_WAIT = 600  # seconds Claude gets to bring its working state up to date before it
 COMPACT_RUN_WAIT = 900  # seconds a compaction may take
 COMPACT_GRACE = 15  # seconds the CLI may be quiet after /compact before the transcript shows the compaction
+STATE_GC_FIRST, STATE_GC_EVERY = 120, 24 * 3600  # seconds until working states nobody uses go, and between
 
 TITLES_FILE = STATE_DIR / "titles.json"
 CLI_SETTINGS = CLAUDE_HOME / "settings.json"
@@ -160,6 +162,19 @@ class Desk:
         self.boot = secrets.token_hex(6)
         self._windows = {}  # window id -> time of its last request (monotonic)
         self._windows_lock = threading.Lock()
+        threading.Thread(target=self._collect_states, name="memory-gc", daemon=True).start()
+
+    def _collect_states(self):
+        """Now and then, working states no chat uses any more go (Memory.collect)."""
+        time.sleep(STATE_GC_FIRST)
+        while True:
+            try:
+                running = [t for t in self.terminals.all() if t.alive]
+                in_use = {memory.launch_key(t.argv) for t in running} | {self.memory.key_for(t.session_id) for t in running}
+                self.memory.collect(in_use - {None})
+            except Exception:  # a thread of its own: it tries again next time
+                traceback.print_exc()
+            time.sleep(STATE_GC_EVERY)
 
     def _info(self, session_id: str):
         """The chat's index entry, with a fresh scan if it is not known yet; None without a transcript."""
@@ -198,10 +213,12 @@ class Desk:
                 if entry["sessionId"] != term.session_id:
                     # /clear or /resume in the CLI: the new session works in the old one's worktree.
                     self.worktrees.follow(term.session_id, entry["sessionId"])
-                    # After /clear it also has the old one's working state: the system prompt of the
-                    # CLI's start names that file. Not a chat that /resume went to.
-                    if self._cleared_into(term, entry["sessionId"]):
-                        self.memory.follow(term.session_id, entry["sessionId"])
+                    # After /clear it also has the working state of the CLI's start: its system
+                    # prompt names that file; the chats left behind keep a copy. Not a chat that
+                    # /resume went to, which keeps its own.
+                    launched = memory.launch_key(term.argv)
+                    if launched and self._began_here(term, entry["sessionId"], launched):
+                        self.memory.went_on(launched, entry["sessionId"])
                 term.session_id = entry["sessionId"]
             ours[term.pid] = term
             terminals.append({
@@ -801,9 +818,11 @@ class Desk:
         info = self._chat_folder(session_id)
         new_id = str(uuid.uuid4())
         try:
-            # Its recorded system prompt is sent on resume: it names the fork's own copy of the state.
+            # Its conversation and its recorded system prompt (sent on resume) name the fork's own
+            # copy of the state, not the file the chat it came from goes on with.
+            olds = {self.memory.key_for(session_id), self.memory.named(session_id)}
             path = transcripts.fork(info["path"], message, role == "user", new_id,
-                                    snapshot=lambda line: self.memory.retarget(line, new_id))
+                                    change=lambda line: self.memory.moved(line, olds, new_id))
         except transcripts.NoParent:
             raise HttpError(404, tr("Was vor dieser Nachricht kam, steht nicht in ihrer Datei (der Chat wurde in einem "
                                     "anderen Ordner fortgesetzt); bitte von einer Antwort aus abzweigen.",
@@ -825,7 +844,13 @@ class Desk:
             self.library.move(new_id, folder)
         self.worktrees.follow(session_id, new_id)  # it works in the same folder, so in its worktree
         try:
-            self.memory.copy(session_id, new_id)  # where the work stood, to go on from there
+            # Where the work stood at that message, not now: what came after it is not the fork's.
+            version = transcripts.state_at(info["path"], message, role == "user", str(memory.DIR),
+                                           str(self.memory.path_for(session_id)))
+        except (LookupError, ValueError, OSError):
+            version = None
+        try:
+            self.memory.fork(session_id, new_id, version)
         except OSError:
             pass  # the fork starts without one
         self.index.scan()
@@ -1007,35 +1032,28 @@ class Desk:
 
     # -- working state (Claude's own, kept through compactions; see memory.py) ----------------
 
-    def _cleared_into(self, term, new_id: str) -> bool:
-        """Whether the CLI went on under new_id after /clear, rather than /resume to another chat. A chat
-        to resume has its transcript, and in it the system prompt the CLI recorded for it, which names
-        its own working state (precompact.named_state); after /clear the transcript has the one of the
-        CLI's start, or is not there yet. Without a recorded one, by when the conversation began."""
+    def _began_here(self, term, new_id: str, launched: str) -> bool:
+        """Whether the CLI began new_id (/clear), rather than /resume to another chat. A chat to resume
+        has its transcript, and in it the system prompt the CLI recorded for it, which names its own
+        working state (precompact.named_state); a conversation begun in this CLI records the CLI's own
+        (launched), or has no transcript yet. Without a recorded one, by when it began."""
         paths = transcripts.transcript_paths(new_id)
         if not paths:
             return True
-        for path in paths:
-            named = precompact.named_state(path, str(memory.DIR))
-            if named is not None:
-                return named == self.memory.key_for(term.session_id)
+        named = self.memory.named(new_id)
+        if named is not None:
+            return named == launched
         return all(precompact.begun_since(path, term.started) for path in paths)
 
-    def _named_state(self, session_id: str):
-        """The working state the chat's recorded system prompt names (precompact.named_state), or None."""
-        for path in transcripts.transcript_paths(session_id):
-            named = precompact.named_state(path, str(memory.DIR))
-            if named is not None:
-                return named
-        return None
-
     def _cli_extra(self, session_id: str) -> tuple:
-        """The arguments and settings a CLI that starts now gets beyond CLIDA's own: the compact
-        hook, the working state unless it is switched off, and the auto-compact window if one is set."""
+        """The arguments and settings a CLI that starts now gets beyond CLIDA's own: the hooks, the
+        working state unless it is switched off, and the auto-compact window if one is set. The
+        chat's recorded system prompt is set right first: the CLI sends that one (Memory.align)."""
         values = self.settings.snapshot()
         state = values["workingState"] == "on"
+        self.memory.align(session_id)
         args, settings = self.memory.cli_args(session_id, time.time(), state=state,
-                                              named=None if state else self._named_state(session_id))
+                                              named=None if state else self.memory.named(session_id))
         if values["autoCompact"] != "auto":
             settings["autoCompactWindow"] = int(values["autoCompact"])  # the CLI's own setting of that name
         return args, settings
@@ -1047,7 +1065,25 @@ class Desk:
         return {"text": text}
 
     def memory_of(self, session_id: str) -> dict:
-        return {**self.memory.read(session_id), "enabled": self.settings.snapshot()["workingState"] == "on"}
+        return {**self.memory.read(session_id), "enabled": self.settings.snapshot()["workingState"] == "on",
+                "handover": self._handover(session_id)}
+
+    def _handover(self, session_id: str):
+        """How the working state went into the chat's last compaction: the PreCompact hook's own line
+        (hook.log), or "missing" for a compaction while one of our CLIs ran the chat with the hook and
+        no line came (hooks turned off, the interpreter gone, a timeout); None if nothing to tell."""
+        runs = self.memory.handovers(session_id)
+        last = runs[-1] if runs else None
+        info = self.index.get(session_id)
+        compacted = info.get("compacted_at") if info else None
+        hooked = [t for t in self.terminals.all() if t.session_id == session_id and str(memory.HOOK) in " ".join(t.argv)]
+        if compacted and any(t.started < compacted for t in hooked) and not any(
+                compacted - COMPACT_RUN_WAIT <= (run.get("at") or 0) <= compacted + 5 for run in runs):
+            return {"status": "missing", "at": compacted}
+        if last is None:
+            return None
+        return {"status": "failed" if last.get("error") else "ok", "at": last.get("at"), "chars": last.get("chars"),
+                "cut": bool(last.get("cut")), "error": last.get("error")}
 
     def compact(self, terminal_id: str, body: dict) -> dict:
         """Compact a running chat's context at a moment the user picks, instead of the CLI on its own
@@ -1076,6 +1112,7 @@ class Desk:
 
     def _compact_run(self, term, focus: str, update: bool):
         job = term.compacting
+        begun = time.time()
         try:
             if update:
                 path = self.memory.path_for(term.session_id)
@@ -1086,6 +1123,11 @@ class Desk:
                     f"Before the compaction, please bring your working state in {path} up to date (goal, decisions "
                     f"and why, done, next steps, open questions; about 40 lines at most). Change nothing else, and "
                     f"then answer only with \"Working state updated\"."), COMPACT_STATE_WAIT)
+                if transcripts.compacted_since(transcripts.transcript_paths(term.session_id), begun):
+                    # The CLI compacted on its own during that turn (it was near its threshold): a
+                    # second one would only summarize the summary.
+                    term.compacting = {**job, "phase": "done", "note": "auto", "at": time.time()}
+                    return
                 term.compacting = job = {**job, "phase": "compact", "at": time.time()}
             since = time.time()
             # Done when the transcript records it: the CLI need not report a compaction as busy.
@@ -1220,22 +1262,22 @@ class Desk:
                                     "Die Kommentare bleiben erhalten.",
                                     "The CLI is not ready right now (it is working or waiting for an answer). "
                                     "The comments are kept."))
-        if submit:
-            self._check_no_draft(term)
-        else:
-            term.draft += len(text)  # in the input now, for the user to change and send
-        if not submit:
-            # Typed, not pasted: the CLI shows a paste of a few lines as "[Pasted text #1]", which
-            # cannot be changed. A line break is Esc+Enter (a new line, not send), and the text goes
-            # in small pieces, as a burst would be taken for a paste again.
-            keys = ["\x1b\r" if ch == "\n" else "    " if ch == "\t" else ch for ch in text]
-            for at in range(0, len(keys), 48):  # whole characters, and Esc+Enter as one
-                term.write("".join(keys[at:at + 48]).encode("utf-8", "replace"))
-                time.sleep(0.01)
-            return {"ok": True}
-        term.write(b"\x1b[200~" + text.encode() + b"\x1b[201~")
-        time.sleep(0.2)  # the CLI takes the paste in first; an Enter in the same read could be part of it
-        term.write(b"\r")
+        with term.input_lock:  # no key from the window in between (see Terminal.input_lock)
+            if submit:
+                self._check_no_draft(term)
+            else:
+                term.draft += len(text)  # in the input now, for the user to change and send
+                # Typed, not pasted: the CLI shows a paste of a few lines as "[Pasted text #1]", which
+                # cannot be changed. A line break is Esc+Enter (a new line, not send), and the text goes
+                # in small pieces, as a burst would be taken for a paste again.
+                keys = ["\x1b\r" if ch == "\n" else "    " if ch == "\t" else ch for ch in text]
+                for at in range(0, len(keys), 48):  # whole characters, and Esc+Enter as one
+                    term.write("".join(keys[at:at + 48]).encode("utf-8", "replace"))
+                    time.sleep(0.01)
+                return {"ok": True}
+            term.write(b"\x1b[200~" + text.encode() + b"\x1b[201~")
+            time.sleep(0.2)  # the CLI takes the paste in first; an Enter in the same read could be part of it
+            term.write(b"\r")
         return {"ok": True}
 
     @staticmethod
