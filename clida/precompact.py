@@ -20,7 +20,8 @@ failed shows in CLIDA instead of nowhere.
 
 What it prints is not only for the summary: after a /compact the CLI also shows it in the terminal
 and keeps it in the conversation, as the command's output (2.1.352; JSON with "suppressOutput" does
-not change that, it is taken as text too). So it stays short: the state is cut at STATE_MAX.
+not change that, it is taken as text too). So it has a bound: the state is cut at STATE_MAX, which
+is room for one that keeps its results (bench/results-2026-12-18.md, variant F).
 """
 
 import datetime
@@ -31,7 +32,9 @@ import secrets
 import sys
 import time
 
-STATE_MAX = 4000  # characters of the working state put into the instructions (40 lines); the file has it all
+STATE_MAX = 12000  # characters of the working state put into the instructions (about 3k tokens); the file has it
+# all. With 4000, every state with results in it (4.4-8.9k) was cut, and a chat that did not read its file
+# again after the compaction lost the rest: the weakest runs of bench/retention.py.
 LOG_MAX = 256 * 1024  # bytes of hook.log before it starts over (the one before stays as hook.log.1)
 SID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

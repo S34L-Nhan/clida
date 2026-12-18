@@ -8,8 +8,9 @@ variants:
      in the wording before this benchmark (bench/legacy: it had tool output left out)
   C  all of it in that wording: the working state, the hooks, the state brought up to date before /compact
   D  as C, with results that are only in the conversation kept with their particulars (8ab2009: bench/legacy)
-  E  as D, with the working state's notes as whole statements: CLIDA now (clida/precompact.py, clida/memory.py)
-  F  as E, with the hook handing up to 12000 characters of the state to the summary (D, E: 4000; HOOK_LIMITS)
+  E  as D, with the working state's notes as whole statements (clida/memory.py)
+  F  as E, with the hook handing up to 12000 characters of the state to the summary (D, E: 4000; HOOK_LIMITS):
+     CLIDA now
 In the session (bench/material): Claude has three made-up texts read by subagents, which report
 them in full; other tasks read large files in between; facts of a made-up project come up along the
 way, some changed later. Then the sources are deleted and the context compacted (as CLIDA's button

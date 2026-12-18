@@ -52,6 +52,15 @@ class PreCompact(unittest.TestCase):
         _, again = run(hook_command(self.m, self.chat), {"session_id": self.chat, "transcript_path": S.path_of(self.chat)})
         self.assertNotIn(nonce, again, "a new nonce each time")
 
+    def test_a_state_with_its_results_goes_in_whole(self):
+        # About what a state with three subagents' reports had in bench/retention.py (4.4-8.9k); cut, a
+        # chat that did not read its file again lost the rest.
+        S.state(self.chat, "".join(f"- Ergebnis {n}: " + "x" * 80 + "\n" for n in range(95)) + "- LETZTER PUNKT\n")
+        code, out = run(hook_command(self.m, self.chat), {"session_id": self.chat, "transcript_path": S.path_of(self.chat)})
+        self.assertEqual(code, 0)
+        self.assertIn("LETZTER PUNKT", out)
+        self.assertIs(log_lines()[-1]["cut"], False)
+
     def test_log(self):
         S.state(self.chat, "x" * (memory.precompact.STATE_MAX + 50))
         run(hook_command(self.m, self.chat), {"session_id": self.chat, "transcript_path": S.path_of(self.chat), "trigger": "auto"})
