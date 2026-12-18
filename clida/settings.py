@@ -2,7 +2,8 @@
 
 SCHEMA holds every setting with its allowed values and default; nothing else gets stored. A new
 setting is one entry here, one in SETTINGS in static/app.js (control and effect) and its texts
-in static/i18n.js.
+in static/i18n.js. A setting has a list of choices, or is free text of at most "text" characters
+(None: not set, so its default applies).
 """
 
 import threading
@@ -18,6 +19,11 @@ SCHEMA = {
     "notifications": {"choices": ("all", "waiting", "off"), "default": "all"},
     # Claude keeps a working state per chat, through compactions (memory.py); for CLIs started from now on.
     "workingState": {"choices": ("on", "off"), "default": "on"},
+    # The CLI's autoCompactWindow for the CLIs CLIDA starts: "auto", or the tokens it compacts at.
+    "autoCompact": {"choices": ("auto", "100000", "150000", "200000", "300000", "500000"), "default": "auto"},
+    # What a compaction's summary is to keep, for the PreCompact hook (precompact.py reads it from
+    # this file at each compaction). None: CLIDA's own, in the language set; "": none.
+    "compactInstructions": {"text": 4000, "default": None},
 }
 
 _language = "de"  # what tr() answers in; read by every request thread
@@ -32,7 +38,7 @@ class Settings:
     def __init__(self):
         self._lock = threading.Lock()
         data = storage.load(SETTINGS_FILE) or {}
-        self._values = {key: data[key] for key in SCHEMA if _valid(key, data.get(key))}  # only what was chosen
+        self._values = {key: data[key] for key in SCHEMA if key in data and _valid(key, data[key])}  # only what was chosen
         self._apply()
 
     def _effective(self) -> dict:
@@ -59,4 +65,9 @@ class Settings:
 
 
 def _valid(key, value) -> bool:
-    return key in SCHEMA and value in SCHEMA[key]["choices"]
+    spec = SCHEMA.get(key)
+    if spec is None:
+        return False
+    if "text" in spec:
+        return value is None or (isinstance(value, str) and len(value) <= spec["text"])
+    return value in spec["choices"]

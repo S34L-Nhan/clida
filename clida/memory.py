@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 
 from . import STATE_DIR, storage
-from .settings import tr
+from .settings import SETTINGS_FILE, tr
 
 DIR = STATE_DIR / "memory"
 LINKS_FILE = DIR / "links.json"  # session id -> key, for the ids a chat went on under (/clear)
@@ -104,18 +104,20 @@ class Memory:
             return {"path": str(path), "text": None, "mtime": None, "truncated": False}
         return {"path": str(path), "text": text[:TEXT_MAX], "mtime": mtime, "truncated": len(text) > TEXT_MAX}
 
-    def cli_args(self, session_id: str, since: float) -> tuple:
-        """What a CLI that starts now on session_id gets for the working state (see the module): its
-        arguments, and its settings, which go into the CLI's one --settings (see Terminals.start)."""
+    def cli_args(self, session_id: str, since: float, state: bool = True) -> tuple:
+        """What a CLI that starts now on session_id gets (see the module): its arguments, and its
+        settings, which go into the CLI's one --settings (see Terminals.start). The hook comes in
+        any case, for the compact instructions; the working state only with state."""
         key = self.key_for(session_id)
         path = str(DIR / f"{key}.md")
         hook = " ".join(shlex.quote(part) for part in
-                        (sys.executable, "-I", str(HOOK), str(DIR), key, f"{since:.0f}", tr("de", "en"), session_id))
-        settings = {
-            "hooks": {"PreCompact": [{"hooks": [{"type": "command", "command": hook, "timeout": 10}]}]},
-            # "//" starts an absolute path in a rule; Edit covers Write too.
-            "permissions": {"allow": [f"Read(/{path})", f"Edit(/{path})"]},
-        }
+                        (sys.executable, "-I", str(HOOK), str(DIR), key if state else "-", f"{since:.0f}",
+                         tr("de", "en"), session_id, str(SETTINGS_FILE)))
+        settings = {"hooks": {"PreCompact": [{"hooks": [{"type": "command", "command": hook, "timeout": 10}]}]}}
+        if not state:
+            return [], settings
+        # "//" starts an absolute path in a rule; Edit covers Write too.
+        settings["permissions"] = {"allow": [f"Read(/{path})", f"Edit(/{path})"]}
         return ["--append-system-prompt", system_prompt(path)], settings
 
 

@@ -2,13 +2,17 @@
 
 Before the CLI compacts a conversation (/compact, or on its own when the context is full), it runs
 this; what it prints goes into the instructions for the summary that replaces the conversation.
-It prints what the summary has to keep, and the chat's working state, so the summary takes over
-what the chat was doing even when the conversation says little about it.
+It prints what the summary has to keep (CLIDA's instructions, or the user's own from the settings),
+and the chat's working state, so the summary takes over what the chat was doing even when the
+conversation says little about it.
 
-The CLI runs it as  python3 -I precompact.py <memory folder> <key> <since> <language> <session id>,
-with the hook's JSON on stdin (session_id, transcript_path, trigger). Standalone, the standard library only:
--I keeps the user's site-packages and PYTHON* variables out. It always exits 0: exit 2 would stop
-the compaction, and an error would only show in the terminal and leave the summary without it.
+The CLI runs it as
+  python3 -I precompact.py <memory folder> <key> <since> <language> <session id> <settings file>
+with the hook's JSON on stdin (session_id, transcript_path, trigger); key "-" for a CLI started
+without the working state. The settings are read at each compaction, so a change applies at once.
+Standalone, the standard library only: -I keeps the user's site-packages and PYTHON* variables out.
+It always exits 0: exit 2 would stop the compaction, and an error would only show in the terminal
+and leave the summary without it.
 """
 
 import datetime
@@ -88,17 +92,31 @@ def _key(folder: str, launched: str, started_on: str, since: float, hook: dict) 
     return key if isinstance(key, str) and SID.fullmatch(key) else sid
 
 
+def _own_instructions(settings_file):
+    """The user's instructions from CLIDA's settings: text, "" for none, None for CLIDA's own."""
+    try:
+        with open(settings_file, encoding="utf-8") as f:
+            value = json.load(f).get("compactInstructions")
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return value if isinstance(value, str) else None
+
+
 def instructions(argv: list, stdin) -> str:
     folder, launched, since, language = argv[1], argv[2], float(argv[3]), argv[4]
     started_on = argv[5] if len(argv) > 5 else launched
     texts = TEXTS.get(language, TEXTS["en"])
+    own = _own_instructions(argv[6]) if len(argv) > 6 else None
+    keep = (texts["keep"] if own is None else own).strip()
+    out = [keep] if keep else []
+    if launched == "-":
+        return "\n".join(out) + "\n" if out else ""
     try:
         hook = json.loads(stdin.read(1_000_000) or "{}")
     except ValueError:
         hook = {}
     if not isinstance(hook, dict):
         hook = {}
-    out = [texts["keep"]]
     path = os.path.join(folder, _key(folder, launched, started_on, since, hook) + ".md")
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -109,8 +127,8 @@ def instructions(argv: list, stdin) -> str:
     if state:
         if len(state) > STATE_MAX:
             state = state[:STATE_MAX].rstrip() + "\n" + texts["cut"]
-        out += ["", texts["state"].format(path=path, when=when), "<<<", state, ">>>", texts["use"]]
-    return "\n".join(out) + "\n"
+        out += ([""] if out else []) + [texts["state"].format(path=path, when=when), "<<<", state, ">>>", texts["use"]]
+    return "\n".join(out) + "\n" if out else ""
 
 
 def main():
@@ -118,6 +136,8 @@ def main():
         text = instructions(sys.argv, sys.stdin)
     except Exception:  # whatever it is, the compaction goes on, only without these instructions
         return
+    if not text:
+        return  # nothing to add: the CLI's own instructions alone
     try:
         sys.stdout.write(text)
         sys.stdout.flush()

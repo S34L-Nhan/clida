@@ -69,11 +69,17 @@ REFS_MAX = 300  # different references kept per transcript
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 CONTEXT_KEYS = USAGE_KEYS[:3]  # what a request sends: the context at that point
 _COMPACTED = b'"subtype":"compact_boundary"'
-# The CLI writes no context window down. A model that ever had more than the smaller one in context
-# has the larger one (a [1m] model, or a plan that gives it); otherwise the smaller one is assumed.
+# The window the CLI compacts at on its own, left on auto, comes with its config from the server: it
+# keeps it in ~/.claude.json, in a part that is not documented (see auto_windows). Without it, the
+# model's window is estimated: one that ever had more than the smaller in context has the larger
+# (a [1m] model, or a plan that gives it); otherwise the smaller one is assumed.
 WINDOWS = (200_000, 1_000_000)
+CLI_CONFIG = (CLAUDE_HOME / ".claude.json") if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
+_AUTO_WINDOWS = {"mtime": None, "windows": {}}  # what auto_windows() read last
 
 TOOL_TEXT_LIMIT = 4000
+SUMMARY_TEXT_LIMIT = 60_000  # characters of a compaction's summary the history shows
+_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>\s*", re.S)
 MAX_ITEMS = 3000
 
 
@@ -206,12 +212,15 @@ class Index:
             for info in self._files.values():
                 for model, peak in info["peaks"].items():
                     peaks[model] = max(peaks.get(model, 0), peak)
+        autos = auto_windows()
         chats = {}
         for sid, infos in by_id.items():
             chats[sid] = usage_of(infos)
             context = max(infos, key=lambda info: info["mtime"])["context"]  # the newest transcript's
             if context:
-                chats[sid]["context"] = {**context, "window": context_window(context["model"], peaks)}
+                auto = auto_window(context["model"], autos)
+                chats[sid]["context"] = {**context, "window": auto or context_window(context["model"], peaks),
+                                         "estimated": auto is None}
         return {"chats": chats, "today": round(cost_today, 4)}
 
     def paths(self, session_id: str) -> list:
@@ -509,6 +518,37 @@ def _count_usage(info: dict, entry: dict):
         info["cost_days"][day] = info["cost_days"].get(day, 0) + delta
 
 
+def auto_windows() -> dict:
+    """model -> the window the CLI compacts at on its own when left on auto, as far as its cache of
+    the server's config in ~/.claude.json tells; {} if it does not. Not documented: found by its
+    shape, a "windows" table of Claude models to token counts, so that a new name still finds it
+    and a new shape falls back to the estimate instead of a wrong figure."""
+    try:
+        mtime = CLI_CONFIG.stat().st_mtime
+    except OSError:
+        return {}
+    if _AUTO_WINDOWS["mtime"] == mtime:
+        return _AUTO_WINDOWS["windows"]
+    try:
+        data = json.loads(CLI_CONFIG.read_text())
+    except (OSError, ValueError):
+        return {}
+    candidates = [data.get("autoCompactWindowsCache")] if isinstance(data, dict) else []
+    for features in (data.get("cachedGrowthBookFeatures"), data.get("cachedFeatureFlags")) if isinstance(data, dict) else ():
+        if isinstance(features, dict):
+            candidates += [flag.get("windows") for flag in features.values() if isinstance(flag, dict)]
+    windows = next((table for table in candidates if isinstance(table, dict) and table and all(
+        isinstance(model, str) and model.startswith("claude-") and isinstance(size, int) and size >= 100_000
+        for model, size in table.items())), {})
+    _AUTO_WINDOWS.update(mtime=mtime, windows=windows)
+    return windows
+
+
+def auto_window(model: str, windows: dict):
+    """The auto-compact window of model from auto_windows(), also for a dated name; None if unknown."""
+    return windows.get(model) or windows.get(re.sub(r"-\d{8}$", "", model or ""))
+
+
 def context_window(model: str, peaks: dict) -> int:
     """The context window of model, as far as the transcripts tell (see WINDOWS)."""
     peak = peaks.get(model, 0)
@@ -740,14 +780,27 @@ def _render_entry(entry: dict, items: list, tools: dict):
     kind, ts = entry.get("type"), entry.get("timestamp")
     uuid = entry.get("uuid")
     if kind == "system" and entry.get("subtype") == "compact_boundary":
-        items.append({"k": "divider", "text": tr("Kontext komprimiert", "Context compacted"), "ts": ts})
+        meta = entry.get("compactMetadata") or {}
+        compact = {"trigger": _str(meta.get("trigger")),
+                   "pre": meta.get("preTokens") if isinstance(meta.get("preTokens"), int) else None,
+                   "post": meta.get("postTokens") if isinstance(meta.get("postTokens"), int) else None}
+        items.append({"k": "divider", "text": tr("Kontext komprimiert", "Context compacted"), "ts": ts, "compact": compact})
         return
     if kind not in ("user", "assistant"):
         return
     content = (entry.get("message") or {}).get("content")
     if kind == "user":
         if entry.get("isCompactSummary"):
-            items.append({"k": "divider", "text": tr("Kontext komprimiert", "Context compacted"), "ts": ts})
+            # The summary that replaced the conversation, under the boundary just before it.
+            if isinstance(content, list):
+                content = "\n".join(_str(b.get("text")) or "" for b in content if isinstance(b, dict) and b.get("type") == "text")
+            summary = _clip(_REMINDER.sub("", content).strip(), SUMMARY_TEXT_LIMIT) if isinstance(content, str) else ""
+            last = items[-1] if items else None
+            if last and last.get("compact") is not None and "summary" not in last:
+                last["summary"] = summary
+            else:
+                items.append({"k": "divider", "text": tr("Kontext komprimiert", "Context compacted"), "ts": ts,
+                              "compact": {}, "summary": summary})
             return
         if entry.get("isMeta"):
             return

@@ -1879,7 +1879,7 @@ function renderHistory(tab, { keepPlace = false } = {}) {
 
 // ---- context and compaction ---------------------------------------------------------------
 // The header shows how full the chat's context is (from its transcript: what the last answer had
-// in context, against the window its model seems to have; see transcripts.WINDOWS). A click
+// in context, against the window the CLI compacts at on its own; see transcripts.WINDOWS). A click
 // compacts it at a moment the user picks, rather than the CLI on its own in the middle of a step:
 // the server has Claude bring its working state up to date first, then sends /compact.
 
@@ -1891,12 +1891,16 @@ function paintContext(tab, ctx, row) {
   const running = compactRunning(job);
   btn.hidden = !ctx && !running;
   if (btn.hidden) return;
-  const pct = ctx ? Math.min(100, Math.round((ctx.tokens / ctx.window) * 100)) : 0;
+  // The window the CLI compacts at on its own: the one CLIDA started it with, or else the CLI's own
+  // for the model (ctx.window; see transcripts.auto_windows), or an estimate of the model's.
+  const window = ctx && (row?.window || ctx.window);
+  const pct = ctx ? Math.min(100, Math.round((ctx.tokens / window) * 100)) : 0;
   btn.dataset.level = running ? 'busy' : pct >= 80 ? 'high' : pct >= 60 ? 'mid' : 'low';
   btn.disabled = !row || running;
   tab.ctxFill.style.width = `${pct}%`;
   tab.ctxLabel.textContent = running ? t(`compact.phase.${job.phase}`) : t('context.percent', { pct });
-  const figures = ctx ? t('context.figures', { tokens: count(ctx.tokens), window: count(ctx.window), pct, model: ctx.model }) : '';
+  const kind = row?.window ? 'figuresSet' : ctx?.estimated ? 'figures' : 'figuresAuto';
+  const figures = ctx ? t(`context.${kind}`, { tokens: count(ctx.tokens), window: count(window), pct, model: ctx.model }) : '';
   btn.title = running ? t(`compact.phase.${job.phase}`) : `${figures} ${t(row ? 'context.click' : 'context.notRunning')}`;
 }
 
@@ -2225,6 +2229,29 @@ function noteCard(tab, note, withPreview = false) {
   return card;
 }
 
+// Where the context was compacted: how (by hand or by the CLI), from how many tokens to how many,
+// and the summary that replaced the conversation, folded.
+function compaction(item) {
+  const { trigger, pre, post } = item.compact;
+  const parts = [item.text];
+  if (trigger === 'auto' || trigger === 'manual') parts.push(t(`compact.trigger.${trigger}`));
+  if (pre && post) parts.push(`${count(pre)} → ${count(post)}`);
+  if (!item.summary) return el('div', 'divider', parts.join(' · '));
+  parts.push(t('compact.summary'));
+  const box = el('details', 'compaction');
+  box.dataset.key = `c${item.ts}`;
+  box.append(el('summary', 'divider', parts.join(' · ')));
+  box.fill = () => {  // on first open; also called directly when a re-render opens it again
+    if (box.dataset.filled) return;
+    box.dataset.filled = '1';
+    const body = el('div', 'md compaction-body');
+    renderMarkdown(body, item.summary);
+    box.append(body);
+  };
+  box.addEventListener('toggle', () => { if (box.open) box.fill(); });
+  return box;
+}
+
 function renderItem(item) {
   switch (item.k) {
     case 'user': {
@@ -2244,9 +2271,8 @@ function renderItem(item) {
     }
     case 'output':
       return el('pre', 'cmd-output', item.text);
-    case 'divider': {
-      return el('div', 'divider', item.text);
-    }
+    case 'divider':
+      return item.compact ? compaction(item) : el('div', 'divider', item.text);
     default:
       return el('div', 'note', item.text || '');
   }
@@ -4053,8 +4079,14 @@ async function submitNewChat(ev) {
 // and its allowed values in SCHEMA in clida/settings.py, which checks everything it stores.
 // value() is what this window uses right now, apply() switches it.
 
-// Whether the CLIs CLIDA starts keep a working state (clida/memory.py); the server applies it.
+// Compaction: whether the CLIs CLIDA starts keep a working state (clida/memory.py), the window
+// they compact at on their own, and what a summary is to keep (null: CLIDA's own instructions,
+// state.settingsDefaults has them; "": none). The server applies them.
 let workingState = 'on';
+let autoCompact = 'auto';
+let compactInstructions = null;
+const AUTO_COMPACT = ['auto', '100000', '150000', '200000', '300000', '500000'];
+const defaultInstructions = () => state.settingsDefaults?.compactInstructions || '';
 
 const SETTINGS = [
   {
@@ -4065,9 +4097,25 @@ const SETTINGS = [
       { key: 'notifications', label: 'settings.notifications', hint: 'settings.notificationsHint', note: notifyNote,
         choices: () => ['all', 'waiting', 'off'].map((level) => [level, t(`notify.${level}`)]),
         value: () => notifyLevel, apply: applyNotifications },
+    ],
+  },
+  {
+    section: 'settings.compaction',
+    items: [
       { key: 'workingState', label: 'settings.workingState', hint: 'settings.workingStateHint',
         choices: () => ['on', 'off'].map((value) => [value, t(`workingState.${value}`)]),
         value: () => workingState, apply: (value) => { workingState = value; } },
+      { key: 'autoCompact', label: 'settings.autoCompact', hint: 'settings.autoCompactHint',
+        hintNodes: () => ({ cmd: el('code', '', '/autocompact') }),
+        choices: () => AUTO_COMPACT.map((value) => [value, value === 'auto' ? t('autoCompact.auto')
+          : t('autoCompact.tokens', { n: count(Number(value)) })]),
+        value: () => autoCompact, apply: (value) => { autoCompact = value; } },
+      { key: 'compactInstructions', kind: 'text', max: 4000, label: 'settings.compactInstructions',
+        hint: 'settings.compactInstructionsHint',
+        value: () => compactInstructions ?? defaultInstructions(),
+        // The default text stays unset, so it follows the language; an emptied field means none.
+        stored: (text) => (text.trim() === defaultInstructions().trim() ? null : text.trim()),
+        apply: (value) => { compactInstructions = value; } },
     ],
   },
   {
@@ -4141,7 +4189,7 @@ function terminalTheme() {
 async function loadSettings() {
   let stored;
   try {
-    ({ settings: stored } = await api('GET', '/api/settings'));
+    ({ settings: stored, defaults: state.settingsDefaults } = await api('GET', '/api/settings'));
   } catch {
     return;  // a server from before the settings: the window keeps what it remembers
   }
@@ -4149,6 +4197,16 @@ async function loadSettings() {
   for (const item of SETTINGS.flatMap((group) => group.items)) {
     if (stored[item.key] !== undefined && stored[item.key] !== item.value()) item.apply(stored[item.key]);
   }
+}
+
+// The server makes the default texts in the language set; after a switch they are the other's.
+async function refreshSettingDefaults() {
+  try {
+    ({ defaults: state.settingsDefaults } = await api('GET', '/api/settings'));
+  } catch {
+    return;
+  }
+  if ($('#settings-dialog').open && !document.activeElement?.matches('.settings-area')) renderSettings();
 }
 
 function openSettings() {
@@ -4175,6 +4233,10 @@ function renderSettings(focusKey = null) {
       }
       const note = item.note?.();
       if (note) text.append(el('p', 'settings-hint settings-warn', note));
+      if (item.kind === 'text') {
+        section.append(textSetting(item, text));
+        continue;
+      }
       const select = el('select');
       select.id = `setting-${item.key}`;
       for (const [value, name] of item.choices()) {
@@ -4193,6 +4255,25 @@ function renderSettings(focusKey = null) {
   if (focusKey) $(`#setting-${focusKey}`)?.focus();
 }
 
+// A setting of free text: the field under its label, saved when it loses the focus; "Standard"
+// puts the default back (unset on the server).
+function textSetting(item, text) {
+  const area = el('textarea', 'settings-area');
+  area.id = `setting-${item.key}`;
+  area.maxLength = item.max;
+  area.rows = 7;
+  area.value = item.value();
+  area.onkeydown = (ev) => ev.stopPropagation();  // text, not shortcuts
+  area.onchange = () => saveSetting(item, { value: item.stored(area.value) });
+  const reset = el('button', 'btn', t('settings.reset'));
+  reset.onclick = () => saveSetting(item, { value: null });
+  const head = el('div', 'settings-row-head');
+  head.append(text, reset);
+  const row = el('div', 'settings-row settings-row-text');
+  row.append(head, area);
+  return row;
+}
+
 // One save at a time, in order: arrow keys in a select fire a change per step, and answers that
 // overtook each other would leave the window and the server on different choices.
 let settingsSaving = Promise.resolve();
@@ -4208,7 +4289,7 @@ async function storeSetting(item, value) {
     await api('PUT', '/api/settings', { [item.key]: value });
   } catch (e) {
     const select = $(`#setting-${item.key}`);
-    if (select && item.latest === value) select.value = item.value();
+    if (select && item.latest === value) select.value = item.value() ?? '';
     // A setting the server did not list is one it does not know yet: it runs older code.
     const known = !state.serverSettings || item.key in state.serverSettings;
     $('#settings-error').textContent = known ? e.message : t('restartNeeded');
@@ -4216,7 +4297,14 @@ async function storeSetting(item, value) {
   }
   $('#settings-error').textContent = '';
   item.apply(value);
-  if (item.latest === value) renderSettings(item.key);  // its texts may have changed (language)
+  if (item.latest !== value) return;
+  if (item.kind === 'text') {
+    // Not drawn anew: that would take the focus from where the click that saved it went.
+    const area = $(`#setting-${item.key}`);
+    if (area && document.activeElement !== area) area.value = item.value();
+    return;
+  }
+  renderSettings(item.key);  // its texts may have changed (language)
 }
 
 // Switch the interface language. Texts the server makes (titles like "New chat", errors, dividers
@@ -4225,6 +4313,7 @@ function applyLanguage(lang) {
   setLanguage(lang);
   store.set('language', language());
   translatePage();
+  refreshSettingDefaults();
   for (const tab of state.tabs) {
     labelView(tab);
     if (!tab.sessionNote.querySelector('.note-editor')) renderSessionNote(tab);

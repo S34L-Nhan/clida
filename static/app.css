@@ -305,6 +305,12 @@ code, pre { font-family: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", 
 .note { color: var(--muted); font-size: 12px; text-align: right; font-style: italic; }
 .divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; margin: 24px 0; }
 .divider::before, .divider::after { content: ""; flex: 1; border-top: 1px dashed var(--border); }
+/* A compaction, its summary folded (see compaction()). */
+.compaction { margin: 24px 0; }
+.compaction > summary.divider { margin: 0; cursor: pointer; list-style: none; }
+.compaction > summary.divider::-webkit-details-marker { display: none; }
+.compaction > summary.divider:hover, .compaction[open] > summary.divider { color: var(--text); }
+.compaction-body { margin-top: 12px; padding: 12px 16px; max-height: 60vh; overflow-y: auto; border: 1px dashed var(--border); border-radius: 10px; font-size: 13.5px; }
 
 .md { line-height: 1.65; overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; }
@@ -982,6 +988,10 @@ body.mr-dragging, body.mr-dragging * { user-select: none !important; -webkit-use
   border-bottom: 1px solid var(--border);
 }
 .settings-text { flex: 1; min-width: 0; }
+.settings-row-text { flex-direction: column; align-items: stretch; gap: 8px; }
+.settings-row-head { display: flex; align-items: flex-start; gap: 16px; }
+.settings-area { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, sans-serif; resize: vertical; }
+.settings-area:focus { outline: none; border-color: var(--accent); }
 .dialog .settings-text label { margin: 0; font-size: 14px; }
 .dialog .settings-hint { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; white-space: pre-line; }
 .dialog .settings-warn { color: color-mix(in srgb, var(--warn) 55%, var(--text)); }

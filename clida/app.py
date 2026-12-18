@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, locate, mrs, registry, storage, transcripts, wtadmin
+from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, locate, mrs, precompact, registry, storage, transcripts, wtadmin
 from .gitrepo import GitError
 from .keybindings import Keybindings, KeysError
 from .library import Library
@@ -123,6 +123,14 @@ def _git_state(cwd):
     return {"branch": None if branch == "HEAD" else branch, "dirty": len(lines) - 1}
 
 
+def _launch_setting(argv: list, key: str):
+    """A setting a CLI was started with in its --settings, or None."""
+    try:
+        return json.loads(argv[argv.index("--settings") + 1]).get(key)
+    except (ValueError, IndexError, AttributeError):
+        return None
+
+
 def _first_line(text: str, limit: int = 80) -> str:
     line = text.strip().splitlines()[0] if text and text.strip() else ""
     return line if len(line) <= limit else line[:limit - 1] + "…"
@@ -205,6 +213,7 @@ class Desk:
                 "reported": entry is not None,  # the CLI's own report, not CLIDA's guess from its output
                 "compacting": term.compacting,
                 "memory": "--append-system-prompt" in term.argv,  # started with the working state
+                "window": _launch_setting(term.argv, "autoCompactWindow"),  # the auto-compact window it got
             })
         live_ids = {t["session_id"] for t in terminals if t["status"] != "exited"}
         external = []
@@ -998,11 +1007,13 @@ class Desk:
     # -- working state (Claude's own, kept through compactions; see memory.py) ----------------
 
     def _cli_extra(self, session_id: str) -> tuple:
-        """The arguments and settings a CLI that starts now gets beyond CLIDA's own: those of the
-        working state, unless it is switched off."""
-        if self.settings.snapshot()["workingState"] != "on":
-            return [], {}
-        return self.memory.cli_args(session_id, time.time())
+        """The arguments and settings a CLI that starts now gets beyond CLIDA's own: the compact
+        hook, the working state unless it is switched off, and the auto-compact window if one is set."""
+        values = self.settings.snapshot()
+        args, settings = self.memory.cli_args(session_id, time.time(), state=values["workingState"] == "on")
+        if values["autoCompact"] != "auto":
+            settings["autoCompactWindow"] = int(values["autoCompact"])  # the CLI's own setting of that name
+        return args, settings
 
     def memory_of(self, session_id: str) -> dict:
         return {**self.memory.read(session_id), "enabled": self.settings.snapshot()["workingState"] == "on"}
@@ -1427,7 +1438,9 @@ class Desk:
     # -- settings ---------------------------------------------------------------------------
 
     def get_settings(self) -> dict:
-        return {"settings": self.settings.snapshot()}
+        # The text a setting left unset stands for, for the window to show and edit.
+        defaults = {"compactInstructions": precompact.TEXTS[tr("de", "en")]["keep"]}
+        return {"settings": self.settings.snapshot(), "defaults": defaults}
 
     def update_settings(self, body: dict) -> dict:
         try:
