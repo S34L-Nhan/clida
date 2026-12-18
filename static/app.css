@@ -1021,3 +1021,150 @@ body.mr-dragging, body.mr-dragging * { user-select: none !important; -webkit-use
 .dialog .conn-signin input { flex: 1; min-width: 0; height: 28px; font: 12.5px "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace; }
 .dialog .conn-foot { margin-top: 8px; }
 .conn-foot a { color: var(--accent); cursor: pointer; }
+
+/* ---- the context bar: where the chat stands, what it names, macros --------------------- */
+
+.ctx-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 5px 20px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  flex: none;
+}
+.ctx-where { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ctx-where svg { width: 14px; height: 14px; color: var(--accent); flex: none; }
+.ctx-where strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+.ctx-facts { color: var(--muted); white-space: nowrap; }
+.ctx-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ref-chip:hover { border-color: var(--accent); }
+.ref-chip.is-ticket { color: var(--accent); }
+.ref-chip.is-good { border-color: color-mix(in srgb, var(--ok) 60%, var(--border)); }
+.ref-chip.is-merged { border-color: var(--ok); color: var(--ok); }
+.ref-chip.is-bad { border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); }
+.ref-chip.is-closed, .ref-chip.is-loading { color: var(--muted); }
+.ref-chip.is-error { border-style: dashed; color: var(--muted); }
+.ref-chip.is-more { color: var(--muted); }
+.ref-marks { color: var(--muted); font-size: 11px; letter-spacing: 0.5px; }
+.ref-chip.is-bad .ref-marks { color: var(--danger); }
+.ref-chip.is-good .ref-marks, .ref-chip.is-merged .ref-marks { color: var(--ok); }
+.ctx-actions { display: flex; gap: 6px; margin-left: auto; }
+.ctx-actions .btn { padding: 2px 10px; font-size: 12px; }
+.ctx-tag { padding: 0 7px; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: 11.5px; }
+.ctx-tag.ghost { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--text); }
+.item.ghost .item-title { color: var(--muted); }
+.item-tag { margin-right: 6px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 18%, transparent); font-size: 11px; }
+
+/* ---- the status card, pinned on top of the history ---------------------------------------- */
+
+.status-card {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 16px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+.status-card summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--muted); }
+.status-card summary svg { width: 14px; height: 14px; color: var(--accent); }
+.status-card[open] summary { margin-bottom: 6px; }
+.status-body { max-height: 45vh; overflow-y: auto; font-size: 13.5px; }
+.status-actions { display: flex; gap: 6px; margin-top: 8px; }
+.status-actions .btn { padding: 2px 10px; font-size: 12px; }
+
+/* ---- answering Claude's questions ---------------------------------------------------------- */
+
+.answer-form {
+  margin: 6px 0 18px;
+  padding: 10px 12px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.answer-title { color: var(--muted); }
+.answer-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.answer-label { min-width: 48px; max-width: 220px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.answer-options { display: inline-flex; gap: 4px; }
+.answer-option {
+  min-width: 34px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  cursor: pointer;
+}
+.answer-option:hover { border-color: var(--accent); }
+.answer-option.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.answer-note, .answer-extra, .sql-result textarea {
+  flex: 1;
+  min-width: 160px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.answer-extra, .sql-result textarea { resize: vertical; width: 100%; }
+.sql-result textarea { font-family: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace; font-size: 12.5px; }
+.answer-finding { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.answer-finding input { accent-color: var(--accent); }
+.answer-sev { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.3px; min-width: 76px; }
+.answer-finding code { font-size: 12px; }
+.answer-text { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.answer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.answer-actions .btn { padding: 3px 12px; font-size: 12.5px; }
+.codeblock-tools { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
+.codeblock-tools + .codeblock-copy { margin-left: 2px; }
+.codeblock-warn { margin-right: 6px; color: color-mix(in srgb, var(--warn) 70%, var(--text)); font-size: 11.5px; }
+.sql-result { margin: -0.4em 0 0.8em; display: flex; flex-direction: column; gap: 6px; }
+
+/* ---- the merge requests and worktrees pages ------------------------------------------------- */
+
+.mr-row { align-items: center; }
+.mr-title { color: var(--text); text-decoration: none; font-weight: 600; }
+.mr-title:hover { text-decoration: underline; }
+.mr-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 3px; }
+.mr-badge { padding: 0 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11.5px; }
+.mr-badge.good { border-color: color-mix(in srgb, var(--ok) 60%, var(--border)); color: var(--ok); }
+.mr-badge.bad { border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); color: var(--danger); }
+.mr-badge.warn { border-color: color-mix(in srgb, var(--warn) 70%, var(--border)); color: color-mix(in srgb, var(--warn) 65%, var(--text)); }
+.mr-chats { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 3px; font-size: 12px; }
+.mr-row .conn-actions .btn { padding: 3px 10px; font-size: 12.5px; }
+.wt-head { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.dialog .wt-head select { width: auto; min-width: 160px; }
+.wt-main, .wt-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; font-size: 13px; }
+.wt-main span, .wt-summary span { flex: 1; min-width: 200px; }
+.wt-main .btn, .wt-summary .btn, .wt-head .btn { padding: 3px 12px; font-size: 12.5px; }
+.dialog .wt-row { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 7px 4px; border-bottom: 1px solid var(--border); font-weight: normal; cursor: pointer; }
+.dialog .wt-row input { width: auto; height: auto; margin: 3px 0 0; accent-color: var(--accent); }
+.wt-what { flex: 1; min-width: 0; }
+.wt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.macro-row { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.dialog .macro-row textarea { min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
+.dialog .macro-row .check-row { margin: 0; font-weight: normal; }
+.dialog #macros-body > .btn { margin-top: 10px; }
+.dialog .macro-review { width: 280px; flex: none; }
+.retention { margin: 0 2px 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 60%, var(--border)); border-radius: 8px; font-size: 12px; }
+.retention p { margin: 0 0 6px; }
+.retention .btn { padding: 2px 10px; font-size: 12px; margin-right: 6px; }

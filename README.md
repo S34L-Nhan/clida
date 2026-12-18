@@ -26,6 +26,8 @@ clida
 - **Archive and delete**: right-click a chat. *Archivieren* (archive) hides it but keeps it; *Löschen* (delete) removes it from disk for good, after asking.
 - **Parallel sessions**: every session has its own tab and keeps running when the tab is closed. The dot shows its state: pulsing orange working, yellow waiting for you, green ready, ring running in a terminal outside CLIDA. A finished background session turns bold, and the window title shows `(n)`.
 - **Cost**: the header shows what the chat has cost so far (hover for tokens), the sidebar shows today's total.
+- **Chats stay**: the CLI deletes a transcript that has not changed for `cleanupPeriodDays` (30 by default), and the chat with it. CLIDA keeps a hard link to every transcript in `~/.clida/archive/`, which costs no disk space and which the CLI's cleanup cannot take. A chat that only the archive still has is marked *Archiv* (archive); *Fortsetzen* (resume) puts it back where the CLI looks for it. While `cleanupPeriodDays` is under a year, the sidebar offers to set it to ten years in `~/.claude/settings.json`.
+- **Prompts only**: a chat you named, filed in a folder or wrote a note on, whose transcript the CLI deleted before CLIDA kept copies, stays in the sidebar, marked *nur Prompts* (prompts only). It shows your prompts from the CLI's prompt history (`~/.claude/history.jsonl`, pastes as placeholders); Claude's answers are gone, and it cannot be resumed.
 
 ### Each chat
 
@@ -36,6 +38,28 @@ The switch in the header has three views:
 - **Änderungen** (changes): see below.
 
 **Fortsetzen** (resume) restarts a finished chat with `claude --resume`. **Beenden** (stop) ends a running one. Closing a tab does neither.
+
+### The bar under the header
+
+Every chat has a bar under its header:
+
+- **Where it works**: the branch (or the commit of a detached HEAD), whether that is a linked worktree, ↑ commits ahead of and ↓ behind its upstream, and files not committed yet. By the CLI's own report of its folder, so also after `EnterWorktree`. A chat in a worktree CLIDA made shows this in the worktree bar instead.
+- **What it is about**: chips for the Jira tickets, merge requests and Sentry issues the chat names, most named first, the ones in its title before all others. A word like `WAWI-1234` counts as a ticket when a Jira link in any chat has that prefix, so `UTF-8` does not. A merge request's chip shows where it stands on GitLab (through glab): ✓ approved, ✓✓ merged, ● pipeline passed, ✗ failed, ⚠ conflict, ↓ commits behind its target; hover for the details. A click opens the chip in the browser; right-click a ticket to make it the chat's title.
+- **Stand** (status): Claude writes down where the chat stands as a ```` ```clida-status ```` block: tickets and merge requests with their state, open questions (asked whom, answered?), decisions, files it made, next steps. The newest one stays pinned at the top of the history, folded. *Stand sichern und komprimieren* (save status and compact) has it written, then runs `/compact` keeping it.
+- **Makros** (macros): prompts you send again and again, see [Macros](#macros).
+
+### Answering Claude
+
+Under Claude's last answer, when nothing was said after it, a form answers what it asks:
+
+- **Choices**: options a), b), c) under a question (`K8`, `D15`, `3.`), also in the question itself ("How do you decide G4: a), b) or c)?"), become buttons, each with a field for a note. *Antworten* (answer) sends `K8: b) – note`.
+- **Open questions**: a numbered list of questions gets a field per question.
+- **Yes / No** to the question an answer ends with.
+- **Review findings**: the locations under *Blocking*, *Required* and *Suggestions* become a list to tick; *Ausgewählte posten* (post picked) or *Ausgewählte umsetzen* (apply picked) sends just those.
+
+Code blocks in answers get more buttons. A block of text (a ticket text, a reply to a colleague) can be rewritten by Claude: *Kürzer* (shorter), *EN*, *DE*, or *STE* (ASD-STE100). An SQL block warns of placeholders still to fill in (`<kundennr>`, `:id`, `?`, `XXX`), also when you copy it, and *Ergebnis einfügen* (paste result) sends the rows you ran it to, naming the query and its columns.
+
+Whatever these send goes into the chat's session; a chat that is not running is resumed first, and the history stays in view.
 
 ### Back to a message
 
@@ -78,6 +102,23 @@ In the chat:
 
 Files git does not track (`.env`, `node_modules`) are not in a new worktree, and the CLI asks once whether you trust the new folder. On WSL, keep such repositories in the Linux file system: a worktree made from `/mnt/c/...` works in WSL, but Windows git and IDEs cannot use it, and checking out there is slow.
 
+### Macros
+
+*Makros* (macros) in the bar under a chat's header types a prompt you send again and again into its session: *Commit & Push*, *Posten* (post), *Neue Commits* (new commits), *Requested changes*, *Merge-Konflikt* (merge conflict), *Sentry-Issue*. `{mr}` becomes the chat's merge request, `{ticket}` its ticket, `{branch}` the branch it works on. A macro without *Senden* (send), or one whose `{mr}` the chat does not name, is only typed in, for you to finish. Change them on the settings' *Makros* page; *Standard wiederherstellen* (restore defaults) brings the defaults back.
+
+### Merge requests
+
+*Merge Requests* at the bottom of the sidebar lists, over every GitLab glab is signed in to:
+
+- **Zu prüfen** (to review): open merge requests that ask for your review, with *noch nicht geprüft* (not reviewed yet), *n neue Pushes seit deinem Review* (new pushes since your last comment or approval), approvals, pipeline, conflicts and commits behind. *Review starten* (start review) opens a new chat in your checkout of the project (in a folder named like "review", if you have one) and sends the review command, by default `/sherlock-holmes {url}` if that skill is installed, else `/code-review {url}` (change it on the *Makros* page). *Neue Commits prüfen* (review new commits) asks the chat that reviewed it to look again.
+- **Meine offenen** (my open ones): your own, with open threads; *Änderungen umsetzen* (work in changes) and *Aktualisieren / Konflikt lösen* (update / resolve conflict) send that to the chat that names the merge request, or start one.
+
+Each row links the chats that name the merge request.
+
+### Worktrees page
+
+*Worktrees* at the bottom of the sidebar lists every worktree of a repository your chats worked in, also the ones Claude made with `git worktree add`: branch, *gemergt* (merged into the remote's default branch), *gepusht* (a detached checkout whose commit a remote branch has, like a review's), files not committed, a session running in it, its last checkout or commit, the chats that used it, and its size on request. *Erledigte auswählen* (pick done ones) ticks the merged or pushed ones without changes, and *entfernen* (remove) deletes them; a branch goes too when all its commits are in the default branch. Uncommitted work, a detached HEAD with commits no branch has, and a running session are named in the question or refused. *Aktualisieren (git pull --ff-only)* brings the main checkout up to its upstream, only by fast-forward.
+
 ### Notes
 
 Private notes that Claude never sees:
@@ -90,7 +131,7 @@ Both are Markdown. Pasting rendered text keeps lists, bold and code (converter f
 ### Attachments
 
 - **Ctrl+V** (⌘V on a Mac) pastes a screenshot into the terminal, as in the plain CLI.
-- **Drop a file** on the terminal, or use the paperclip. CLIDA copies it to `~/.clida/uploads/` and pastes the path (browsers never reveal the original path). Up to 50 MB.
+- **Drop a file** on the terminal, or use the paperclip. CLIDA copies it to `~/.clida/uploads/` and pastes the path (browsers never reveal the original path). Up to 50 MB. A second drop into the same, unsent input is set apart by a space.
 - **Drop a folder** and CLIDA pastes its real path, after finding it in the open Explorer/Finder windows or in Desktop, Downloads and Documents.
 
 ### Settings
@@ -156,12 +197,15 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
 
 - `clida/`: the server, Python stdlib only. It listens on `127.0.0.1:47321`.
   - `terminals.py` runs each session as the real `claude` CLI in a pty.
-  - `transcripts.py` indexes the transcripts in `~/.claude/projects/` incrementally, sums tokens and cost, finds the files each chat edited, and copies a chat up to a message for a fork.
+  - `transcripts.py` indexes the transcripts in `~/.claude/projects/` incrementally, sums tokens and cost, finds the files each chat edited and the tickets, merge requests and Sentry issues it names, keeps its newest status card, copies a chat up to a message for a fork, and keeps the archive of hard links (`keep`, `restore`).
   - `search.py` keeps the full-text index of all prompts and answers (SQLite FTS5 with trigrams), read on incrementally like the chat index.
   - `gitrepo.py` adds what changed in the chat's git repositories. Every git call uses `--no-optional-locks`, so it never blocks Claude's own commits.
   - `registry.py` reads the state each running CLI reports in `~/.claude/sessions/`.
   - `worktrees.py` makes, merges and removes the worktrees of chats started in one, and lists the branches the new-chat dialog offers.
   - `commits.py` commits the files ticked in the changes view and pushes their branch.
+  - `mrs.py` asks GitLab through glab where a merge request stands, and builds the merge requests page.
+  - `wtadmin.py` lists all worktrees of a repository and removes done ones, says where a folder stands in git (the bar under a chat's header), and fast-forwards the main checkout.
+  - `macros.py` keeps the prompt macros and the review command.
   - `connectors.py` lists the accesses of the settings' connectors tab (glab, Git Credential Manager, `claude mcp`) and renews or revokes them through those tools.
   - `keybindings.py` reads and writes the shortcuts: CLIDA's own and the CLI's `~/.claude/keybindings.json`, with the CLI actions the settings list and their defaults.
   - `library.py` (folders, archive), `notes.py`, `settings.py`, `ws.py` (WebSocket for the terminal).
@@ -188,7 +232,7 @@ Anyone who reaches the server can start terminals, so:
 
 ### Data
 
-Everything CLIDA stores is in `~/.clida`: settings, its own keyboard shortcuts, titles, folders, notes, which chat has which worktree, the chat index and the search index (caches, safe to delete), uploads and the server log. The worktrees themselves live in their repositories, in `.claude/worktrees/` (before, next to them in `<repo>.worktrees/`, where older ones stay). A fork is a new transcript in `~/.claude/projects/` next to its original, with a copy of the original's file backups in `~/.claude/file-history/`. Shortcuts for the CLI are saved in its own `~/.claude/keybindings.json`. A file that cannot be read is moved aside as `<name>.corrupt-<time>` instead of being overwritten.
+Everything CLIDA stores is in `~/.clida`: settings, its own keyboard shortcuts, prompt macros, titles, folders, notes, which chat has which worktree, the chat index and the search index (caches, safe to delete), uploads, the server log, and `archive/`, hard links to every transcript (a copy where a link cannot be made), so chats outlive the CLI's cleanup; deleting a chat in CLIDA deletes its link too. The worktrees themselves live in their repositories, in `.claude/worktrees/` (before, next to them in `<repo>.worktrees/`, where older ones stay). A fork is a new transcript in `~/.claude/projects/` next to its original, with a copy of the original's file backups in `~/.claude/file-history/`. Shortcuts for the CLI are saved in its own `~/.claude/keybindings.json`. A file that cannot be read is moved aside as `<name>.corrupt-<time>` instead of being overwritten.
 
 `CLIDA_PORT`, `CLIDA_HOME` and `CLIDA_CLAUDE` (path to the CLI) change the port and paths.
 

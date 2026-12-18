@@ -22,8 +22,12 @@ from .lru import Lru
 from .settings import tr
 
 PROJECTS = CLAUDE_HOME / "projects"
+# A hard link to every transcript, under its project's folder name: the CLI deletes transcripts
+# that have not changed for cleanupPeriodDays (30 by default), and with them the chat.
+ARCHIVE = STATE_DIR / "archive"
+HISTORY_FILE = CLAUDE_HOME / "history.jsonl"  # every prompt typed, with its session id: kept by the CLI for good
 INDEX_FILE = STATE_DIR / "index.json"
-INDEX_VERSION = 6
+INDEX_VERSION = 7
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # Metadata entries are written with "type" as their first key.
@@ -50,6 +54,20 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)
 
 _COST_STATE = b'{"type":"cost-state"'
 _ASSISTANT = b'"type":"assistant"'
+_USER = b'"type":"user"'
+_TOOL_RESULT = b'"tool_use_id"'
+
+# What a chat refers to, found in the raw lines of its prompts and answers (tool results left out:
+# a listing of merge requests names many a chat has nothing to do with).
+_MR_URL = re.compile(rb"https?://[\w.-]+(?::\d+)?/[\w.~/-]+?/-/merge_requests/\d+")
+_JIRA_URL = re.compile(rb"(https?://[\w.-]+)/(?:browse|jira/[\w/-]*?)/([A-Z][A-Z0-9]{1,9})-\d{1,7}\b")
+_SENTRY_URL = re.compile(rb"https?://[\w.-]*sentry[\w.-]*/[\w./-]*?issues/\d+")
+# Letters only before the dash, and nothing but digits after it: no part of a uuid (a0d38799-2484-…).
+_KEY = re.compile(rb"(?<![A-Za-z0-9])([A-Za-z]{2,10})-(\d{1,7})(?![\w-])")
+_NOT_SAID = (b'"isMeta":true', b'"isCompactSummary":true', b'"isSidechain":true')  # skill texts, summaries
+REFS_MAX = 300  # different references kept per transcript
+_STATUS_FENCE = re.compile(r"```clida-status[^\n]*\n(.*?)```", re.S)
+STATUS_MAX = 6000  # characters of a status card
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 TOOL_TEXT_LIMIT = 4000
@@ -130,22 +148,22 @@ class Index:
         """Refresh from disk and return all sessions that contain a conversation."""
         with self._lock:
             seen = set()
-            for project in PROJECTS.iterdir() if PROJECTS.is_dir() else ():
-                if not project.is_dir():
+            for path, project in transcript_files():
+                key = str(path)
+                seen.add(key)
+                try:
+                    st = path.stat()
+                except OSError:
                     continue
-                for path in project.glob("*.jsonl"):
-                    if not SESSION_ID.fullmatch(path.stem):
-                        continue
-                    key = str(path)
-                    seen.add(key)
+                if not is_kept(key):
                     try:
-                        st = path.stat()
+                        keep(path, st)
                     except OSError:
-                        continue
-                    try:
-                        self._refresh(key, path.stem, project.name, st)
-                    except Exception:  # one odd file must not hide all other chats
-                        traceback.print_exc()
+                        traceback.print_exc()  # the chat still shows; the archive tries again next scan
+                try:
+                    self._refresh(key, path.stem, project, st)
+                except Exception:  # one odd file must not hide all other chats
+                    traceback.print_exc()
             for key in set(self._files) - seen:
                 del self._files[key]
                 self._dirty = True
@@ -164,6 +182,11 @@ class Index:
     def get(self, session_id: str):
         with self._lock:
             return self._by_id.get(session_id)
+
+    def everything(self) -> list:
+        """Every transcript's info, also a chat's second transcript (resumed in another folder)."""
+        with self._lock:
+            return list(self._files.values())
 
     def usage(self) -> dict:
         """Usage per chat id, and the cost of today (local time) over all chats."""
@@ -191,7 +214,7 @@ class Index:
             info = {
                 "id": session_id, "path": key, "project": project, "offset": 0, "cwd": None,
                 "first_prompt": None, "created": None, "ai_title": None, "custom_title": None,
-                "summary": None, "last_prompt": None, **_empty_usage(),
+                "summary": None, "last_prompt": None, "refs": {}, "jira": {}, "status_card": None, **_empty_usage(),
             }
         try:
             with open(key, "rb") as f:
@@ -211,6 +234,11 @@ class Index:
         for line in data.split(b"\n"):
             if not line:
                 continue
+            if (not line.startswith(_SKIP_PREFIXES) and (_ASSISTANT in line or (_USER in line and _TOOL_RESULT not in line))
+                    and not any(flag in line for flag in _NOT_SAID)):
+                _find_refs(info, line)
+                if b"clida-status" in line and _ASSISTANT in line:
+                    _status_card(info, line)
             is_meta = line.startswith(_META_PREFIXES)
             is_usage = line.startswith(_COST_STATE) or (_ASSISTANT in line and not line.startswith(_SKIP_PREFIXES))
             need_head = info["first_prompt"] is None or info["cwd"] is None
@@ -244,6 +272,191 @@ class Index:
                 if text:
                     info["first_prompt"] = text[:300]
                     info["created"] = _str(entry.get("timestamp"))
+
+
+def _find_refs(info: dict, line: bytes):
+    """Count the merge requests, Jira tickets and Sentry issues a prompt or answer names."""
+    text = line.replace(b"\\n", b" ").replace(b"\\t", b" ")  # JSON escapes: \nWAWI-1 is a key at a line start
+    refs = info["refs"]
+    found = [b"mr:" + m.group(0) for m in _MR_URL.finditer(text)]
+    found += [b"s:" + m.group(0) for m in _SENTRY_URL.finditer(text)]
+    for m in _JIRA_URL.finditer(text):
+        base, prefix = m.group(1).decode(), m.group(2).decode()
+        prefixes = info["jira"].setdefault(base, [])
+        if prefix not in prefixes and len(prefixes) < 50:
+            prefixes.append(prefix)
+    found += [b"k:" + m.group(1).upper() + b"-" + m.group(2) for m in _KEY.finditer(text)]
+    for ref in found:
+        key = ref.decode("utf-8", "replace")
+        if key in refs:
+            refs[key] += 1
+        elif len(refs) < REFS_MAX:
+            refs[key] = 1
+
+
+def _status_card(info: dict, line: bytes):
+    """The last status card Claude wrote (a ```clida-status block, asked for by the status button)."""
+    entry = _loads(line)
+    if entry is None or entry.get("type") != "assistant" or entry.get("isSidechain"):
+        return
+    content = (entry.get("message") or {}).get("content")
+    for block in content if isinstance(content, list) else ():
+        text = _str(block.get("text")) if isinstance(block, dict) and block.get("type") == "text" else None
+        found = _STATUS_FENCE.findall(text or "")
+        if found:
+            info["status_card"] = {"text": found[-1].strip()[:STATUS_MAX], "ts": _str(entry.get("timestamp"))}
+
+
+def refs_of(infos: list, title: str, prefixes: dict) -> dict:
+    """What a chat refers to, most named first: {"tickets": [[key, url]], "mrs": [url], "sentry": [url]}.
+    A word like WAWI-12 counts as a ticket if its prefix is one of a Jira's (prefixes: prefix -> base
+    URL, learned from Jira links in all chats); UTF-8 is none. Keys in the chat's title come first."""
+    counts = {}
+    for info in infos:
+        for key, n in (info.get("refs") or {}).items():
+            counts[key] = counts.get(key, 0) + n
+    order = sorted(counts, key=lambda key: -counts[key])
+    tickets = []
+    for key in [f"k:{m.group(1).upper().decode()}-{m.group(2).decode()}" for m in _KEY.finditer((title or "").encode())] + order:
+        if not key.startswith("k:"):
+            continue
+        ticket = key[2:]
+        base = prefixes.get(ticket.split("-")[0])
+        if base and ticket not in (t[0] for t in tickets):
+            tickets.append([ticket, f"{base}/browse/{ticket}"])
+    return {"tickets": tickets[:20], "mrs": [k[3:] for k in order if k.startswith("mr:")][:20],
+            "sentry": [k[2:] for k in order if k.startswith("s:")][:20]}
+
+
+def jira_prefixes(infos) -> dict:
+    """prefix -> Jira base URL, from the Jira links in all chats."""
+    out = {}
+    for info in infos:
+        for base, prefixes in (info.get("jira") or {}).items():
+            for prefix in prefixes:
+                out.setdefault(prefix, base)
+    return out
+
+
+def status_card(infos: list):
+    """The newest status card over a chat's transcripts."""
+    cards = [info["status_card"] for info in infos if info.get("status_card")]
+    return max(cards, key=lambda card: card.get("ts") or "") if cards else None
+
+
+# -- the archive: chats the CLI has deleted stay ------------------------------------------------
+
+def is_kept(path) -> bool:
+    """Whether path is a copy in CLIDA's archive, not the CLI's own transcript."""
+    return Path(path).parent.parent == ARCHIVE
+
+
+def transcript_files() -> list:
+    """(path, project folder name) of every chat transcript: the CLI's own, and for a chat the CLI
+    has deleted, its newest copy in the archive."""
+    live, ids = [], set()
+    for project in PROJECTS.iterdir() if PROJECTS.is_dir() else ():
+        if not project.is_dir():
+            continue
+        for path in project.glob("*.jsonl"):
+            if SESSION_ID.fullmatch(path.stem):
+                live.append((path, project.name))
+                ids.add(path.stem)
+    kept = {}
+    for project in ARCHIVE.iterdir() if ARCHIVE.is_dir() else ():
+        if not project.is_dir():
+            continue
+        for path in project.glob("*.jsonl"):
+            if not SESSION_ID.fullmatch(path.stem) or path.stem in ids:
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if path.stem not in kept or kept[path.stem][2] < mtime:
+                kept[path.stem] = (path, project.name, mtime)
+    return live + [(path, project) for path, project, _ in kept.values()]
+
+
+def keep(path: Path, st=None):
+    """Keep a transcript in the archive: a hard link, which the CLI's appends reach at no cost and
+    its cleanup cannot take. A copy where no link can be made (the archive on another drive)."""
+    st = st or path.stat()
+    target = ARCHIVE / path.parent.name / path.name
+    try:
+        known = target.stat()
+    except FileNotFoundError:
+        known = None
+    if known and (known.st_dev, known.st_ino) == (st.st_dev, st.st_ino):
+        return
+    if known and known.st_nlink == 1 and known.st_size == st.st_size and known.st_mtime >= st.st_mtime:
+        return  # a copy, up to date
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        try:
+            os.link(path, tmp)
+        except OSError:
+            shutil.copy2(path, tmp)
+        os.replace(tmp, target)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    # The CLI moved the transcript to another folder's project (EnterWorktree): the same file, so
+    # its link under the old project goes, or the chat would show twice once the CLI deletes it.
+    for other in ARCHIVE.glob("*/" + path.name):
+        try:
+            same = other != target and (other.stat().st_dev, other.stat().st_ino) == (st.st_dev, st.st_ino)
+        except OSError:
+            continue
+        if same:
+            other.unlink(missing_ok=True)
+
+
+def restore(path: str) -> str:
+    """Put an archived transcript back where the CLI looks for it (to resume the chat); its path there."""
+    source = Path(path)
+    target = PROJECTS / source.parent.name / source.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        try:
+            os.link(source, target)
+        except OSError:
+            shutil.copy2(source, target)
+    return str(target)
+
+
+_history_cache = {"key": None, "by_id": {}}
+_history_lock = threading.Lock()
+
+
+def prompt_history() -> dict:
+    """session id -> {"project": folder, "prompts": [(time in s, text)]}: the CLI's list of every
+    prompt typed (~/.claude/history.jsonl), which it never cleans up. Pasted text shows as the
+    CLI's placeholder, "[Pasted text #1 +12 lines]"."""
+    try:
+        st = HISTORY_FILE.stat()
+    except OSError:
+        return {}
+    with _history_lock:
+        if _history_cache["key"] == (st.st_size, st.st_mtime):
+            return _history_cache["by_id"]
+        by_id = {}
+        try:
+            with open(HISTORY_FILE, "rb") as f:
+                for line in f:
+                    entry = _loads(line)
+                    if entry is None or not _str(entry.get("sessionId")) or not _str(entry.get("display")):
+                        continue
+                    when = entry.get("timestamp")
+                    row = by_id.setdefault(entry["sessionId"], {"project": _str(entry.get("project")), "prompts": []})
+                    row["prompts"].append((when / 1000 if isinstance(when, (int, float)) else 0, entry["display"]))
+        except OSError:
+            return {}
+        _history_cache.update(key=(st.st_size, st.st_mtime), by_id=by_id)
+        return by_id
 
 
 def _empty_usage() -> dict:
@@ -305,10 +518,11 @@ def delete_session_files(session_id: str, paths: list):
     projects = PROJECTS.resolve()
     targets = []
     for path in map(Path, paths):
-        if path.name != session_id + ".jsonl" or path.resolve().parent.parent != projects:
+        if path.name != session_id + ".jsonl" or path.resolve().parent.parent not in (projects, ARCHIVE.resolve()):
             raise ValueError(f"refusing to delete {path}")
         targets += [path, path.with_suffix("")]
     targets += [CLAUDE_HOME / "file-history" / session_id, CLAUDE_HOME / "session-env" / session_id]
+    targets += list(ARCHIVE.glob(f"*/{session_id}.jsonl"))  # or the archive would bring it back
     for target in targets:
         if target.is_symlink() or target.is_file():
             target.unlink()
@@ -385,7 +599,9 @@ def fork(path: str, message: str, before: bool, new_id: str) -> str:
             raise NoParent(parent)
         cut = found[0]
     old = b'"sessionId":"' + Path(path).stem.encode() + b'"'
-    target = Path(path).with_name(new_id + ".jsonl")
+    # Next to the original, in the CLI's projects also for a chat only the archive still has.
+    target = (PROJECTS / Path(path).parent.name if is_kept(path) else Path(path).parent) / (new_id + ".jsonl")
+    target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")  # not *.jsonl: the index must not see it half written
     backups = FILE_HISTORY / Path(path).stem
     try:

@@ -14,7 +14,7 @@ import threading
 import traceback
 
 from . import STATE_DIR
-from .transcripts import _META_PREFIXES, _SKIP_PREFIXES, PROJECTS, SESSION_ID, _loads, _render_entry
+from .transcripts import _META_PREFIXES, _SKIP_PREFIXES, _loads, _render_entry, transcript_files
 
 DB_FILE = STATE_DIR / "search.db"
 SCHEMA_VERSION = 2
@@ -133,28 +133,24 @@ class Search:
         known = {path: (offset, size, mtime, tail) for path, offset, size, mtime, tail
                  in db.execute("SELECT path, offset, size, mtime, tail FROM files")}
         seen = set()
-        for project in PROJECTS.iterdir() if PROJECTS.is_dir() else ():
-            if not project.is_dir():
+        # Also the archive's copies of chats the CLI has deleted (see transcripts.keep).
+        for path, _project in transcript_files():
+            key = str(path)
+            seen.add(key)
+            try:
+                st = path.stat()
+            except OSError:
                 continue
-            for path in project.glob("*.jsonl"):
-                if not SESSION_ID.fullmatch(path.stem):
-                    continue
-                key = str(path)
-                seen.add(key)
-                try:
-                    st = path.stat()
-                except OSError:
-                    continue
-                if self._failed.get(key) == (st.st_size, st.st_mtime):
-                    continue
-                try:
-                    self._read(db, key, path.stem, st, known.get(key))
-                except Exception as e:  # one odd file must not stop the search
-                    if isinstance(e, sqlite3.DatabaseError) and _damaged(e):
-                        raise
-                    db.rollback()  # none of it half taken in
-                    self._failed[key] = (st.st_size, st.st_mtime)  # again once it changes
-                    traceback.print_exc()
+            if self._failed.get(key) == (st.st_size, st.st_mtime):
+                continue
+            try:
+                self._read(db, key, path.stem, st, known.get(key))
+            except Exception as e:  # one odd file must not stop the search
+                if isinstance(e, sqlite3.DatabaseError) and _damaged(e):
+                    raise
+                db.rollback()  # none of it half taken in
+                self._failed[key] = (st.st_size, st.st_mtime)  # again once it changes
+                traceback.print_exc()
         for key in set(known) - seen:
             self._drop(db, key)
             db.execute("DELETE FROM files WHERE path = ?", (key,))

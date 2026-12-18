@@ -48,6 +48,18 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("GET", r"/api/search", "search"),
     ("GET", rf"/api/sessions/{SID}/messages", "messages"),
     ("GET", rf"/api/sessions/{SID}/changes", "changes"),
+    ("GET", rf"/api/sessions/{SID}/where", "where"),
+    ("GET", r"/api/mr", "mr_state"),
+    ("GET", r"/api/mrs", "mr_inbox"),
+    ("GET", r"/api/repos", "repos"),
+    ("GET", r"/api/worktrees", "worktree_list"),
+    ("POST", r"/api/worktrees/remove", "worktree_remove"),
+    ("POST", r"/api/worktrees/pull", "worktree_pull"),
+    ("POST", r"/api/worktrees/size", "worktree_size"),
+    ("GET", r"/api/retention", "retention"),
+    ("PUT", r"/api/retention", "set_retention"),
+    ("GET", r"/api/macros", "macros"),
+    ("PUT", r"/api/macros", "set_macros"),
     ("PUT", rf"/api/sessions/{SID}/title", "rename"),
     ("PUT", rf"/api/sessions/{SID}/folder", "move_session"),
     ("PUT", rf"/api/sessions/{SID}/archived", "archive_session"),
@@ -288,6 +300,45 @@ class Handler(BaseHTTPRequestHandler):
     def route_changes(self, sid):
         brief = parse_qs(urlsplit(self.path).query).get("brief", [""])[0] == "1"
         self._send_json(200, self.desk.changes(sid, brief))
+
+    def _query(self, name: str) -> str:
+        return parse_qs(urlsplit(self.path).query).get(name, [""])[0]
+
+    def route_where(self, sid):
+        self._send_json(200, self.desk.where(sid))
+
+    def route_mr_state(self):
+        self._send_json(200, self.desk.mr_state(self._query("url"), fresh=self._query("fresh") == "1"))
+
+    def route_mr_inbox(self):
+        self._send_json(200, self.desk.mr_inbox(fresh=self._query("fresh") == "1"))
+
+    def route_repos(self):
+        self._send_json(200, {"repos": self.desk.repos()})
+
+    def route_worktree_list(self):
+        self._send_json(200, self.desk.worktree_list(self._query("top")))
+
+    def route_worktree_remove(self):
+        self._send_json(200, self.desk.worktree_remove(self._body()))
+
+    def route_worktree_pull(self):
+        self._send_json(200, self.desk.worktree_pull(self._body()))
+
+    def route_worktree_size(self):
+        self._send_json(200, self.desk.worktree_size(self._body()))
+
+    def route_retention(self):
+        self._send_json(200, self.desk.retention())
+
+    def route_set_retention(self):
+        self._send_json(200, self.desk.set_retention(self._body()))
+
+    def route_macros(self):
+        self._send_json(200, self.desk.get_macros())
+
+    def route_set_macros(self):
+        self._send_json(200, self.desk.set_macros(self._body()))
 
     def route_rename(self, sid):
         self._send_json(200, self.desk.rename(sid, self._body().get("title")))

@@ -2,6 +2,7 @@
 
 import datetime
 import itertools
+import json
 import os
 import re
 import secrets
@@ -14,10 +15,11 @@ import time
 import uuid
 from pathlib import Path
 
-from . import STATE_DIR, browser, commits, connectors, gitrepo, locate, registry, storage, transcripts
+from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, locate, mrs, registry, storage, transcripts, wtadmin
 from .gitrepo import GitError
 from .keybindings import Keybindings, KeysError
 from .library import Library
+from .macros import Macros
 from .notes import BODY_MAX, PREVIEW_MAX, Notes
 from .search import Search
 from .settings import Settings, tr
@@ -35,6 +37,8 @@ COMMIT_MESSAGE_MAX = 10_000  # characters of a commit message from the changes v
 COMMITTABLE = ("staged", "unstaged", "partly", "untracked")  # git states a picked file can be committed from
 
 TITLES_FILE = STATE_DIR / "titles.json"
+CLI_SETTINGS = CLAUDE_HOME / "settings.json"
+RETENTION_SAFE = 365  # days of the CLI's cleanupPeriodDays from which on CLIDA does not warn
 
 
 class HttpError(Exception):
@@ -55,6 +59,10 @@ class Titles:
     def get(self, session_id: str):
         with self._lock:
             return self._titles.get(session_id)
+
+    def ids(self) -> set:
+        with self._lock:
+            return set(self._titles)
 
     def set(self, session_id: str, title):
         """Store a title; None removes it."""
@@ -124,6 +132,7 @@ class Desk:
         self.worktrees = Worktrees()
         self.search = Search()
         self.keybindings = Keybindings()
+        self.macros = Macros()
         self._status_seq = itertools.count(1)
         self._rewinding = set()  # chats whose files the CLI is putting back now
         self._rewinding_lock = threading.Lock()
@@ -222,15 +231,24 @@ class Desk:
             entry = worktrees.get(owners.get(sid))
             return {"branch": entry["branch"], "repo": os.path.basename(entry["repo"])} if entry else None
 
+        everything = self.index.everything()
+        prefixes = transcripts.jira_prefixes(everything)
+        by_id = {}
+        for one in everything:
+            by_id.setdefault(one["id"], []).append(one)
         out = []
         for info in infos:
+            title = self._title(info["id"], info)
             out.append({
-                "id": info["id"], "title": self._title(info["id"], info), "cwd": info["cwd"],
+                "id": info["id"], "title": title, "cwd": info["cwd"],
                 "cwd_label": _home_label(info["cwd"]) or info["project"], "mtime": info["mtime"],
                 "first_prompt": info["first_prompt"], "last_prompt": info["last_prompt"],
                 "folder": library["folder_of"].get(info["id"]), "archived": info["id"] in library["archived"],
                 "note": notes.get(info["id"]), "usage": usage["chats"].get(info["id"]),
                 "worktree": worktree_of(info["id"]),
+                # Only in CLIDA's archive: the CLI has deleted it (cleanupPeriodDays).
+                "kept": transcripts.is_kept(info["path"]),
+                "refs": transcripts.refs_of(by_id.get(info["id"], [info]), title, prefixes),
             })
         known = {s["id"] for s in out}
         for term in self.terminals.all():
@@ -256,17 +274,62 @@ class Desk:
                     "archived": sid in library["archived"], "note": notes.get(sid), "usage": None,
                     "worktree": worktree_of(sid),
                 })
+        out += self._ghosts(known | set(worktrees), library, notes, prefixes)
         out.sort(key=lambda s: s["mtime"], reverse=True)
         return {"sessions": out, "folders": library["folders"], "home": str(Path.home()),
                 "cost_today": usage["today"], **self.status()}
+
+    def _ghosts(self, known: set, library: dict, notes: dict, prefixes: dict) -> list:
+        """Chats the user named, filed or wrote a note on whose transcript is gone (the CLI deleted it
+        before CLIDA kept copies): listed with the prompts the CLI's prompt history still has."""
+        wanted = (self.titles.ids() | set(library["folder_of"]) | set(notes)) - known
+        if not wanted:
+            return []
+        history = transcripts.prompt_history()
+        out = []
+        for sid in wanted:
+            found = history.get(sid)
+            if not found or not found["prompts"]:
+                continue
+            title = self._title(sid, {"first_prompt": found["prompts"][0][1]})
+            prompts = [text for _, text in found["prompts"]]
+            out.append({
+                "id": sid, "title": title, "cwd": found["project"], "cwd_label": _home_label(found["project"]),
+                "mtime": found["prompts"][-1][0], "first_prompt": prompts[0][:300], "last_prompt": prompts[-1][:300],
+                "folder": library["folder_of"].get(sid), "archived": sid in library["archived"], "note": notes.get(sid),
+                "usage": None, "worktree": None, "ghost": True,
+                "refs": transcripts.refs_of([], title, prefixes),
+            })
+        return out
+
+    def _ghost_messages(self, session_id: str):
+        found = transcripts.prompt_history().get(session_id)
+        if not found:
+            return None
+        items = [{"k": "note", "text": tr("Die CLI hat diesen Chat nach 30 Tagen gelöscht, bevor CLIDA Kopien aufhob. "
+                                          "Erhalten sind nur deine Prompts (aus ~/.claude/history.jsonl, Eingefügtes als "
+                                          "Platzhalter); Claudes Antworten sind verloren, fortsetzen geht nicht.",
+                                          "The CLI deleted this chat after 30 days, before CLIDA kept copies. Only your "
+                                          "prompts are left (from ~/.claude/history.jsonl, pastes as placeholders); "
+                                          "Claude's answers are lost, and it cannot be resumed.")}]
+        for when, text in found["prompts"]:
+            stamp = datetime.datetime.fromtimestamp(when, datetime.timezone.utc).isoformat().replace("+00:00", "Z") if when else None
+            items.append({"k": "user", "text": text, "ts": stamp})
+        return {"items": items[-transcripts.MAX_ITEMS:], "truncated": len(items) > transcripts.MAX_ITEMS, "ghost": True}
 
     def messages(self, session_id: str) -> dict:
         info = self._info(session_id)
         if info is None:
             if any(t.session_id == session_id for t in self.terminals.all()) or self.worktrees.get(session_id):
                 return {"items": [], "truncated": False}
+            ghost = self._ghost_messages(session_id)
+            if ghost is not None:
+                return ghost
             raise HttpError(404, tr("Chat nicht gefunden", "Chat not found"))
-        return transcripts.render(info["path"])
+        rendered = transcripts.render(info["path"])
+        rendered["status_card"] = transcripts.status_card([i for i in self.index.everything() if i["id"] == session_id])
+        rendered["kept"] = transcripts.is_kept(info["path"])
+        return rendered
 
     def search_messages(self, query) -> dict:
         """The chats whose messages hold every word of query, each with its best match."""
@@ -440,7 +503,15 @@ class Desk:
                         return {"id": row["id"], "session_id": resume, "cwd": row["cwd"]}
                 term = self.terminals.start(worktree["path"], session_id=resume)
                 return {"id": term.id, "session_id": term.session_id, "cwd": term.cwd}
+            if info is None and transcripts.prompt_history().get(resume):
+                raise HttpError(410, tr("Von diesem Chat sind nur noch die Prompts erhalten; fortsetzen geht nicht.",
+                                        "Only the prompts of this chat are left; it cannot be resumed."))
             info = info or self._require_session(resume)
+            if transcripts.is_kept(info["path"]):
+                # The CLI deleted it; the archive's copy goes back where claude --resume looks.
+                transcripts.restore(info["path"])
+                self.index.scan()
+                info = self._require_session(resume)
             cwd = info["cwd"]
             if not cwd or not os.path.isdir(cwd):
                 raise HttpError(400, tr("Arbeitsverzeichnis existiert nicht mehr: ",
@@ -813,7 +884,13 @@ class Desk:
         info = self._info(session_id)
         own = self.worktrees.get(session_id)
         if info is None and self.worktrees.key_for(session_id) is None:
-            raise HttpError(404, tr("Chat nicht gefunden", "Chat not found"))
+            if session_id not in transcripts.prompt_history():
+                raise HttpError(404, tr("Chat nicht gefunden", "Chat not found"))
+            # Only its prompts were left: what CLIDA knows of it goes (the CLI's prompt history stays).
+            self.library.forget(session_id)
+            self.titles.set(session_id, None)
+            self.notes.forget(session_id)
+            return {"ok": True}
         if self._running(session_id):
             raise HttpError(409, tr("Diese Sitzung läuft noch. Bitte zuerst beenden.",
                                     "This session is still running. Please stop it first."))
@@ -1029,6 +1106,186 @@ class Desk:
             return handler(self.terminals.claude, body) if kind == "mcp" else handler(body)
         except connectors.ConnectorError as e:
             raise HttpError(409, str(e))
+
+    # -- where a chat stands: git, merge requests, status card --------------------------------
+
+    def where(self, session_id: str) -> dict:
+        """Where the chat's folder stands in git (see wtadmin.where): the CLI's own report of where
+        it works while it runs (EnterWorktree moves it), else the transcript's."""
+        info = self._info(session_id)
+        cli = next((t["cli_cwd"] for t in self.status()["terminals"]
+                    if t["session_id"] == session_id and t["status"] != "exited" and t.get("cli_cwd")), None)
+        cwd = cli or self._chat_cwd(session_id, info)
+        if not cwd or not os.path.isdir(cwd):
+            return {"cwd": cwd, "repo": None}
+        return wtadmin.where(cwd)
+
+    def mr_state(self, url, fresh: bool = False) -> dict:
+        try:
+            return mrs.state(str(url or ""), fresh=fresh)
+        except connectors.ConnectorError as e:
+            raise HttpError(502, str(e))
+
+    def _repo_folders(self) -> dict:
+        """(host, project path) -> the main checkout of a repository the chats worked in."""
+        tops = {}
+        for cwd in dict.fromkeys(info["cwd"] for info in self.index.scan() if info["cwd"]):
+            if not os.path.isdir(cwd):
+                continue
+            top = wtadmin.main_checkout(cwd)
+            if top and top not in tops.values():
+                for remote in (gitrepo.git(top, "remote", timeout=3) or "").split():
+                    found = mrs.remote_project(gitrepo.git(top, "remote", "get-url", remote, timeout=3) or "")
+                    if found:
+                        tops.setdefault(found, top)
+        return tops
+
+    def mr_inbox(self, fresh: bool = False) -> dict:
+        """The review page: merge requests waiting for the user's review and their own open ones,
+        each with the chats that name it (newest first) and the local checkout of its project."""
+        try:
+            data = mrs.inbox(fresh=fresh)
+        except connectors.ConnectorError as e:
+            raise HttpError(502, str(e))
+        chats = {}
+        for session in self.sessions()["sessions"]:
+            for url in (session.get("refs") or {}).get("mrs", []):
+                chats.setdefault(url, []).append({"id": session["id"], "title": session["title"], "mtime": session["mtime"]})
+        folders = self._repo_folders()
+        out = {"review": [], "mine": [], "errors": data["errors"], "loaded": data["loaded"], "hosts": data.get("hosts")}
+        for kind in ("review", "mine"):
+            for row in data[kind]:
+                found = mrs.parse(row.get("url") or "")
+                out[kind].append({**row, "chats": sorted(chats.get(row.get("url"), []), key=lambda c: -c["mtime"])[:5],
+                                  "cwd": folders.get(found[:2]) if found else None})
+        return out
+
+    # -- all worktrees of a repository ------------------------------------------------------------
+
+    def repos(self) -> list:
+        """The repositories the chats worked in (main checkouts), most recent first."""
+        tops = []
+        for info in sorted(self.index.scan(), key=lambda i: i["mtime"], reverse=True):
+            if info["cwd"] and os.path.isdir(info["cwd"]):
+                top = wtadmin.main_checkout(info["cwd"])
+                if top and top not in tops:
+                    tops.append(top)
+        return [{"top": top, "label": _home_label(top)} for top in tops[:20]]
+
+    def _known_repo(self, top) -> str:
+        top = str(top or "")
+        if top not in {r["top"] for r in self.repos()}:
+            raise HttpError(400, tr("Unbekanntes Repository", "Unknown repository"))
+        return top
+
+    def worktree_list(self, top) -> dict:
+        top = self._known_repo(top)
+        try:
+            listing = wtadmin.listing(top)
+        except GitError as e:
+            raise HttpError(409, str(e))
+        users = {}
+        for info in self.index.scan():
+            if info["cwd"]:
+                users.setdefault(os.path.realpath(info["cwd"]), []).append(info)
+        status = self.status()
+        busy = [os.path.realpath(t["cli_cwd"] or t["cwd"]) + "/" for t in status["terminals"] if t["status"] != "exited"]
+        busy += [os.path.realpath(e["cwd"]) + "/" for e in status["external"] if e.get("cwd")]
+        records = {os.path.realpath(e["path"]): key for key, e in self.worktrees.all().items()}
+        for row in listing["worktrees"]:
+            real = os.path.realpath(row["path"])
+            chats = sorted(users.get(real, []), key=lambda i: -i["mtime"])
+            row["chats"] = [{"id": i["id"], "title": self._title(i["id"], i)} for i in chats[:3]]
+            row["running"] = any(b.startswith(real + "/") for b in busy)
+            row["clida"] = real in records
+        return listing
+
+    def worktree_remove(self, body: dict) -> dict:
+        """Remove the given linked worktrees, each on its own: one that fails does not stop the rest."""
+        top = self._known_repo(body.get("top"))
+        paths = body.get("paths")
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths) or len(paths) > 500:
+            raise HttpError(400, tr("Ungültige Liste", "Invalid list"))
+        force = body.get("force") is True
+        records = {os.path.realpath(e["path"]): key for key, e in self.worktrees.all().items()}
+        results = []
+        for path in dict.fromkeys(paths):
+            if self._running_in(path):
+                results.append({"path": path, "error": tr("Darin läuft eine Session.", "A session runs in it.")})
+                continue
+            try:
+                done = wtadmin.remove(top, path, force=force)
+            except GitError as e:
+                results.append({"path": path, "error": str(e)})
+                continue
+            key = records.get(os.path.realpath(path))
+            if key:
+                self.worktrees.forget(key)  # CLIDA's record of it: its chat no longer has one
+            results.append(done)
+        return {"results": results}
+
+    def worktree_pull(self, body: dict) -> dict:
+        top = self._known_repo(body.get("top"))
+        try:
+            return wtadmin.pull(top)
+        except GitError as e:
+            raise HttpError(409, str(e))
+
+    def worktree_size(self, body: dict) -> dict:
+        top = self._known_repo(body.get("top"))
+        path = str(body.get("path") or "")
+        if os.path.realpath(path) not in {os.path.realpath(r["path"]) for r in wtadmin._worktrees(top)}:
+            raise HttpError(400, tr("Kein Worktree dieses Repositorys", "Not a worktree of this repository"))
+        return {"bytes": wtadmin.size(path)}
+
+    # -- how long the CLI keeps transcripts --------------------------------------------------------
+
+    def retention(self) -> dict:
+        """The CLI's cleanupPeriodDays (None: its default of 30) and whether CLIDA warns about it."""
+        try:
+            data = json.loads(CLI_SETTINGS.read_text())
+        except FileNotFoundError:
+            data = {}
+        except (OSError, ValueError):
+            return {"days": None, "readable": False, "warn": False}
+        days = data.get("cleanupPeriodDays") if isinstance(data, dict) else None
+        days = days if isinstance(days, int) and not isinstance(days, bool) else None
+        return {"days": days, "readable": True, "warn": (days or 30) < RETENTION_SAFE}
+
+    def set_retention(self, body: dict) -> dict:
+        """Set cleanupPeriodDays in the CLI's own settings, keeping everything else there."""
+        days = body.get("days")
+        if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 36500:
+            raise HttpError(400, tr("Ungültige Anzahl Tage", "Invalid number of days"))
+        try:
+            text = CLI_SETTINGS.read_text()
+            data = json.loads(text) if text.strip() else {}
+        except FileNotFoundError:
+            data = {}
+        except (OSError, ValueError):
+            raise HttpError(409, tr(f"{CLI_SETTINGS} ist nicht lesbar; bitte von Hand ändern.",
+                                    f"{CLI_SETTINGS} cannot be read; please change it by hand."))
+        if not isinstance(data, dict):
+            raise HttpError(409, tr(f"{CLI_SETTINGS} hat eine unerwartete Form.", f"{CLI_SETTINGS} has an unexpected shape."))
+        data["cleanupPeriodDays"] = days
+        tmp = CLI_SETTINGS.with_name(CLI_SETTINGS.name + ".clida-tmp")
+        CLI_SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        os.replace(tmp, CLI_SETTINGS)
+        return self.retention()
+
+    # -- prompt macros -------------------------------------------------------------------------
+
+    def get_macros(self) -> dict:
+        return self.macros.snapshot()
+
+    def set_macros(self, body: dict) -> dict:
+        try:
+            return self.macros.update(body.get("macros"), body.get("review"))
+        except ValueError as e:
+            raise HttpError(400, str(e))
+        except OSError as e:
+            raise HttpError(500, tr("Speichern fehlgeschlagen: ", "Saving failed: ") + str(e))
 
     # -- settings ---------------------------------------------------------------------------
 
