@@ -134,6 +134,17 @@ class Meter(unittest.TestCase):
         self.assertIsNone(self.desk.index.usage()["chats"][chat]["context"]["auto_pre"])
 
 
+class Window(unittest.TestCase):
+    def test_compact_at_one_million(self):
+        S.reset()
+        desk = Desk("claude")
+        desk.settings.update({"autoCompact": "1000000"})
+        _, settings = desk._cli_extra(S.sid())
+        self.assertEqual(settings["autoCompactWindow"], 1_000_000)
+        desk.settings.update({"autoCompact": "auto"})
+        self.assertNotIn("autoCompactWindow", desk._cli_extra(S.sid())[1])
+
+
 class Handover(unittest.TestCase):
     def setUp(self):
         S.reset()

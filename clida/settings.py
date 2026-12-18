@@ -20,7 +20,7 @@ SCHEMA = {
     # Claude keeps a working state per chat, through compactions (memory.py); for CLIs started from now on.
     "workingState": {"choices": ("on", "off"), "default": "on"},
     # The CLI's autoCompactWindow for the CLIs CLIDA starts: "auto", or the tokens it compacts at.
-    "autoCompact": {"choices": ("auto", "100000", "150000", "200000", "300000", "500000"), "default": "auto"},
+    "autoCompact": {"choices": ("auto", "100000", "150000", "200000", "300000", "500000", "1000000"), "default": "auto"},
     # What a compaction's summary is to keep, for the PreCompact hook (precompact.py reads it from
     # this file at each compaction). None: CLIDA's own, in the language set; "": none.
     "compactInstructions": {"text": 4000, "default": None},

@@ -4114,7 +4114,7 @@ async function submitNewChat(ev) {
 let workingState = 'on';
 let autoCompact = 'auto';
 let compactInstructions = null;
-const AUTO_COMPACT = ['auto', '100000', '150000', '200000', '300000', '500000'];
+const AUTO_COMPACT = ['auto', '100000', '150000', '200000', '300000', '500000', '1000000'];
 const defaultInstructions = () => state.settingsDefaults?.compactInstructions || '';
 
 const SETTINGS = [
