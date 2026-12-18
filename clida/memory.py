@@ -5,7 +5,9 @@ replaces the conversation with a summary (/compact, or on its own when the conte
 Each CLI CLIDA starts gets these for it (see cli_args), none of them in ~/.claude:
 - --append-system-prompt names the file and says how to keep it. The system prompt is not part of
   the conversation, so a compaction leaves it as it is.
-- a PreCompact hook (precompact.py, by --settings) puts the file into the summary's instructions.
+- a PreCompact hook (precompact.py, by --settings) puts the file into the summary's instructions,
+  and the same script as SessionStart hook for "compact" puts it into the context after each
+  compaction (after the CLI's own there is nothing else that does).
 - a permission rule for the file it starts with, and a PreToolUse hook (permit.py) for the file
   of whichever chat it runs later, let Claude read and edit it without asking.
 
@@ -43,7 +45,7 @@ from .settings import SETTINGS_FILE, tr
 
 DIR = STATE_DIR / "memory"
 LINKS_FILE = DIR / "links.json"  # session id -> key: the file a /clear went on with, or a chat's own copy
-LOG_FILE = DIR / "hook.log"  # one line per PreCompact run (precompact.log)
+LOG_FILE = DIR / "hook.log"  # one line per run of the hooks (precompact.log); SessionStart's say so (event)
 HOOK = Path(__file__).resolve().with_name("precompact.py")
 PERMIT = Path(__file__).resolve().with_name("permit.py")
 TEXT_MAX = 64 * 1024  # what the window gets of a state; the file is Claude's, it may grow past that
@@ -286,7 +288,8 @@ class Memory:
                     record = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(record, dict) and record.get("session") == session_id:
+                if isinstance(record, dict) and record.get("session") == session_id \
+                        and record.get("event", "PreCompact") == "PreCompact":
                     out.append(record)
         return out
 
@@ -317,6 +320,9 @@ class Memory:
         allow = {"permissions": {"allow": [f"Read(/{path})", f"Edit(/{path})"]}}
         if not state:
             return [], {**settings, **allow} if named == key else settings
+        # After a compaction, the state into the new context: the same script, told by the CLI's JSON.
+        settings["hooks"]["SessionStart"] = [{"matcher": "compact",
+                                              "hooks": [{"type": "command", "command": compact, "timeout": 10}]}]
         return ["--append-system-prompt", system_prompt(path)], {**settings, **allow}
 
 

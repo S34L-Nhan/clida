@@ -9,14 +9,15 @@ variants:
   C  all of it in that wording: the working state, the hooks, the state brought up to date before /compact
   D  as C, with results that are only in the conversation kept with their particulars (8ab2009: bench/legacy)
   E  as D, with the working state's notes as whole statements (clida/memory.py)
-  F  as E, with the hook handing up to 12000 characters of the state to the summary (D, E: 4000; HOOK_LIMITS):
-     CLIDA now
+  F  as E, with the hook handing the state to the summary up to the CLI's limit for a hook's output
+     (first measured with 12000 characters, which could go past it; D, E: 4000; HOOK_LIMITS)
+  G  as F, with the state put into the context after each compaction (SessionStart): CLIDA now
 In the session (bench/material): Claude has three made-up texts read by subagents, which report
 them in full; other tasks read large files in between; facts of a made-up project come up along the
 way, some changed later. Then the sources are deleted and the context compacted (as CLIDA's button
 does), and Claude recites each report and answers questions on the project.
 
-  python3 bench/retention.py run --out DIR [--variants A,B,C,D] [--runs 1] [--compactions 1]
+  python3 bench/retention.py run --out DIR [--variants A,B,C,D] [--runs 1] [--compactions 1 | --window 100000]
                                  [--model claude-haiku-5-5] [--parallel 3] [--keep]
   python3 bench/retention.py score --out DIR [--judge claude-sonnet-5-5]
   python3 bench/retention.py report --out DIR
@@ -51,10 +52,11 @@ import material  # noqa: E402
 
 VARIANTS = {"A": "CLI allein", "B": "nur Hinweise, bisherige Fassung", "C": "Arbeitsstand, bisherige Fassung",
             "D": "Arbeitsstand, Ergebnisse mit Angaben", "E": "Arbeitsstand, Notizen in ganzen Aussagen",
-            "F": "wie E, Hook gibt bis 12.000 Zeichen des Stands weiter"}
+            "F": "wie E, Stand bis an die Grenze der CLI", "G": "wie F, Stand nach jeder Kompaktierung in den Kontext"}
 # Characters of the working state the hook puts into the summary's instructions (STATE_MAX), for the
 # variants with CLIDA's hook: fixed here, so each measures the same whatever clida/ has now.
-HOOK_LIMITS = {"D": 4000, "E": 4000, "F": 12000}
+HOOK_LIMITS = {"D": 4000, "E": 4000}  # F, G: CLIDA's own (OUTPUT_MAX; F measured first with 12000, see results)
+AUTO_ROUNDS = 4  # --window: at most this many rounds of tasks after the reports, until the CLI compacted
 
 
 def hook_with_limit(out: Path, limit: int) -> Path:
@@ -106,20 +108,27 @@ def ready(term, registry):
     raise RuntimeError("the CLI did not get ready:\n" + screen(term)[-1500:])
 
 
-def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int, log):
+def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int, log, window: int = None):
+    """One session. compactions: by /compact, as CLIDA's button sends it; with window, none of those:
+    the CLI compacts on its own (autoCompactWindow), and after the reports Claude gets more to read
+    until it did at least once since."""
     transcripts, registry, memory = modules
     name = f"{variant}{index}"
     folder = out / "runs" / name
     folder.mkdir(parents=True, exist_ok=True)
     work = out / "work"
-    material.make_run(work / name, seed=index, compactions=compactions)
+    material.make_run(work / name, seed=index, compactions=AUTO_ROUNDS + 1 if window else compactions)
     # The CLI's own auto-memory, one per run: in one folder they would read each other's notes.
     own_memory = {"autoMemoryDirectory": str(folder / "automemory")}
+    if window:
+        own_memory["autoCompactWindow"] = window
 
     def extra(sid):
         if variant == "A":
             return [], dict(own_memory)
-        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E", "F"))
+        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E", "F", "G"))
+        if variant != "G":  # the state into the context after each compaction: G's alone
+            settings["hooks"].pop("SessionStart", None)
         if variant in ("B", "C"):  # CLIDA as it was (bench/legacy): its hook, and its system prompt
             for hook in settings["hooks"]["PreCompact"][0]["hooks"]:
                 hook["command"] = hook["command"].replace(str(memory.HOOK), str(legacy.HOOK))
@@ -131,7 +140,8 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
         if variant == "D" and args:  # bench/legacy: the results kept, in terse notes
             args = [args[0], legacy.results_system_prompt(str(memory.DIR / f"{memory.launch_key(args)}.md"))]
         return args, {**settings, **own_memory}
-    record = {"name": name, "variant": variant, "index": index, "compactions": compactions,
+    record = {"name": name, "variant": variant, "index": index, "compactions": 0 if window else compactions,
+              "window": window,
               "model": os.environ.get("ANTHROPIC_MODEL"), "started": time.time(), "prompts": [], "compacted": [],
               "error": None}
     term = desk.terminals.start(str(work), extra=extra)
@@ -202,7 +212,16 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
             turn(kind, text)
             if kind.startswith("report:"):
                 await_report(kind.split(":", 1)[1])
-        for n in range(1, compactions + 1):
+                reported = time.time()
+        if window:
+            for n in range(1, AUTO_ROUNDS + 1):
+                if transcripts.compacted_since(transcripts.transcript_paths(term.session_id), reported):
+                    break
+                for kind, text in material.between(name, n):
+                    turn(kind, text)
+            record["compacted_after_reports"] = transcripts.compacted_since(
+                transcripts.transcript_paths(term.session_id), reported)
+        for n in range(1, (0 if window else compactions) + 1):
             if n > 1:
                 for kind, text in material.between(name, n - 1):
                     turn(kind, text)
@@ -256,7 +275,7 @@ def run(args):
     jobs = [(v, i) for i in range(1, args.runs + 1) for v in args.variants.split(",")]
     with concurrent.futures.ThreadPoolExecutor(args.parallel) as pool:
         futures = [pool.submit(run_one, desk, (transcripts, registry, memory), out, v, i + args.first - 1,
-                               args.compactions, log) for v, i in jobs]
+                               args.compactions, log, args.window) for v, i in jobs]
         for future in futures:
             future.result()
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(out / "work"))
@@ -588,7 +607,8 @@ def main():
     p.add_argument("--variants", default="A,B,C,D")
     p.add_argument("--runs", type=int, default=1)
     p.add_argument("--first", type=int, default=1, help="number of the first run (its seed)")
-    p.add_argument("--compactions", type=int, default=1)
+    p.add_argument("--compactions", type=int, default=1, help="by /compact, as CLIDA's button")
+    p.add_argument("--window", type=int, help="the CLI compacts on its own instead (its autoCompactWindow)")
     p.add_argument("--model", default="claude-haiku-5-5")
     p.add_argument("--parallel", type=int, default=3)
     p.add_argument("--keep", action="store_true", help="keep the CLI's transcripts in ~/.claude")
