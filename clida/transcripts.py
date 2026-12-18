@@ -402,6 +402,9 @@ def restore(path: str) -> str:
             os.link(source, target)
         except OSError:
             shutil.copy2(source, target)
+    # Active now: with its old date the CLI's cleanup (cleanupPeriodDays) would delete it again at the
+    # next start, and the resumed chat would go on in a new file with only the new lines.
+    os.utime(target)
     return str(target)
 
 

@@ -11,13 +11,13 @@ import time
 from urllib.parse import quote
 
 from . import CLAUDE_HOME
-from .connectors import ConnectorError, _glab_api, _glab_hosts
+from .connectors import ConnectorError, _glab_api, _glab_hosts, _glab_token
 from .settings import tr
 
 MR_URL = re.compile(r"https?://(?P<host>[\w.-]+)(?::\d+)?/(?P<project>[\w.~/-]+?)/-/merge_requests/(?P<iid>\d+)")
 STATE_TTL = 60  # seconds a merge request's state is kept
 INBOX_TTL = 90
-WORKERS = 12  # glab calls at a time; each takes a second or so
+HOSTS_TTL = 300  # seconds the list of GitLabs glab is signed in to is kept
 
 _cache = {}  # key -> (monotonic time, value)
 _lock = threading.Lock()
@@ -40,6 +40,16 @@ def parse(url: str):
     """(host, project path, iid) of a merge request's web address; None for another address."""
     m = MR_URL.fullmatch(str(url or ""))
     return (m["host"], m["project"], int(m["iid"])) if m else None
+
+
+def signed_in_hosts() -> tuple:
+    """The GitLabs glab holds a token for. Nothing goes to another host: an address in a chat may
+    come from anywhere (an answer that quotes a web page), and a host without a token only says 401."""
+    found = _cached("hosts", HOSTS_TTL, lambda: tuple(host for host in _glab_hosts() if _glab_token(host)))
+    if not found:
+        with _lock:
+            _cache.pop("hosts", None)  # none yet: a sign-in on the connectors page counts at once
+    return found
 
 
 def _api(host: str, path: str, *args):
@@ -74,6 +84,8 @@ def state(url: str, fresh: bool = False) -> dict:
     if found is None:
         raise ConnectorError(tr("Keine Merge-Request-Adresse", "Not a merge request address"))
     host, project, iid = found
+    if host not in signed_in_hosts():
+        return {"url": url, "iid": iid, "foreign": True}  # the chip stays a plain link
 
     def fetch():
         base = f"projects/{_project_path(project)}/merge_requests/{iid}"
@@ -93,12 +105,6 @@ def _last_activity(host: str, base: str, me: str):
     notes = _api(host, f"{base}/notes?sort=desc&order_by=created_at&per_page=100") or []
     mine = [note.get("created_at") for note in notes if (note.get("author") or {}).get("username") == me]
     return max(mine) if mine else None
-
-
-def _pushes_since(host: str, base: str, since) -> int:
-    """How many versions (pushes) of the merge request came after since."""
-    versions = _api(host, f"{base}/versions?per_page=100") or []
-    return sum(1 for version in versions if since and (version.get("created_at") or "") > since)
 
 
 # Everything the merge requests page shows of one merge request, in one GraphQL query per project:
@@ -239,7 +245,7 @@ def _load_board(projects) -> dict:
     their checkouts. The pushes since the user's reviews start as soon as the first are known; the
     projects only those name come once that is clear."""
     rows, errors, me_of, pushes = {}, [], {}, {}
-    hosts = _glab_hosts()
+    hosts = signed_in_hosts()
     with concurrent.futures.ThreadPoolExecutor(PUSH_WORKERS) as pool:
         mine = {pool.submit(_graphql, host, _MINE_QUERY): host for host in hosts}
         known = {pool.submit(_project_rows, host, path): (host, path) for host, path in projects if host in hosts}
@@ -310,6 +316,8 @@ def act(url: str, action: str, sha=None) -> dict:
     if found is None or action not in ACTIONS:
         raise ConnectorError(tr("Unbekannte Aktion", "Unknown action"))
     host, project, iid = found
+    if host not in signed_in_hosts():
+        raise ConnectorError(tr(f"glab ist bei {host} nicht angemeldet.", f"glab is not signed in to {host}."))
     base = f"projects/{_project_path(project)}/merge_requests/{iid}"
     if action == "approve":
         _api_post(host, f"{base}/approve", *(["-f", f"sha={sha}"] if sha else []))

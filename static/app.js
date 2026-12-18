@@ -4738,11 +4738,17 @@ async function readyRow(tab, texts = { notReady: 'send.notReady', noReport: 'sen
   return row;
 }
 
-async function sendToChat(tab, text, { submit = true, show = !submit } = {}) {
+// One send at a time per chat: a second click while the first waits for the CLI would type the
+// prompt in twice (both see the CLI idle, which reports "busy" only a moment after it gets the text).
+// button: the one clicked, disabled meanwhile.
+async function sendToChat(tab, text, { submit = true, show = !submit, button = null } = {}) {
   if (state.byId.get(tabSession(tab))?.ghost) {
     toast(t('ghost.noResume'));
     return false;
   }
+  if (tab.sending) return false;
+  tab.sending = true;
+  if (button) button.disabled = true;
   const view = tab.view;  // resuming shows the terminal; a prompt sent in the background keeps the view
   const back = () => { if (!show && tab.view !== view && state.tabs.includes(tab)) setView(tab, view); };
   try {
@@ -4752,6 +4758,9 @@ async function sendToChat(tab, text, { submit = true, show = !submit } = {}) {
     back();
     toast(e.message);
     return false;
+  } finally {
+    tab.sending = false;
+    if (button) button.disabled = false;
   }
   if (show) setView(tab, 'terminal');
   else {
@@ -4806,6 +4815,7 @@ const mrIid = (url) => url.match(/merge_requests\/(\d+)/)?.[1] || '?';
 function mrFacts(mr) {
   if (!mr) return { cls: 'is-loading', marks: '', title: t('ctx.mrLoading') };
   if (mr.error) return { cls: 'is-error', marks: '!', title: mr.error };
+  if (mr.foreign) return { cls: '', marks: '', title: mr.url };
   const marks = [];
   const lines = [mr.title, t(`mr.state.${mr.state}`) + (mr.draft ? ` · ${t('mr.draft')}` : '')];
   if (mr.state === 'merged') marks.push('✓✓');
@@ -5056,16 +5066,16 @@ function answerForm(tab, item) {
   extra.value = draft.notes['*'] || '';
   extra.oninput = () => { draft.notes['*'] = extra.value; };
   const actions = el('div', 'answer-actions');
-  const sent = async (text) => {
-    if (await sendToChat(tab, text)) tab.answerDraft = null;
+  const sent = async (text, button) => {
+    if (await sendToChat(tab, text, { button })) tab.answerDraft = null;
   };
   if (findings.length) {
     const chosen = () => findings.filter((_, n) => draft.findings[n]);
     const list = () => chosen().map((f, n) => `${n + 1}. \`${f.where}\` (${f.severity})`).join('\n');
     const post = el('button', 'btn primary', t('pick.post'));
-    post.onclick = () => (chosen().length ? sent([t('pick.postPrompt'), list(), extra.value.trim()].filter(Boolean).join('\n')) : toast(t('pick.none')));
+    post.onclick = () => (chosen().length ? sent([t('pick.postPrompt'), list(), extra.value.trim()].filter(Boolean).join('\n'), post) : toast(t('pick.none')));
     const apply = el('button', 'btn', t('pick.apply'));
-    apply.onclick = () => (chosen().length ? sent([t('pick.applyPrompt'), list(), extra.value.trim()].filter(Boolean).join('\n')) : toast(t('pick.none')));
+    apply.onclick = () => (chosen().length ? sent([t('pick.applyPrompt'), list(), extra.value.trim()].filter(Boolean).join('\n'), apply) : toast(t('pick.none')));
     actions.append(post, apply);
   }
   if (choices.length || questions.length) {
@@ -5089,15 +5099,15 @@ function answerForm(tab, item) {
         toast(t('answer.empty'));
         return;
       }
-      sent(lines.join('\n'));
+      sent(lines.join('\n'), send);
     };
     actions.append(send);
   }
   if (yesNo && !findings.length) {
     const yes = el('button', 'btn', t('answer.yes'));
-    yes.onclick = () => sent([t('answer.yesText'), extra.value.trim()].filter(Boolean).join(' – '));
+    yes.onclick = () => sent([t('answer.yesText'), extra.value.trim()].filter(Boolean).join(' – '), yes);
     const no = el('button', 'btn', t('answer.no'));
-    no.onclick = () => sent([t('answer.noText'), extra.value.trim()].filter(Boolean).join(' – '));
+    no.onclick = () => sent([t('answer.noText'), extra.value.trim()].filter(Boolean).join(' – '), no);
     actions.append(yes, no);
   }
   form.append(extra, actions);
@@ -5175,7 +5185,7 @@ function enhanceAnswerBlocks(tab, node) {
         const button = el('button', 'codeblock-copy', t(key));
         button.type = 'button';
         button.title = t('rw.hint');
-        button.onclick = () => sendToChat(tab, `${t(prompt)}\n\`\`\`\n${text}\n\`\`\``, { show: false });
+        button.onclick = () => sendToChat(tab, `${t(prompt)}\n\`\`\`\n${text}\n\`\`\``, { show: false, button });
         tools.append(button);
       }
     }
@@ -5201,7 +5211,7 @@ function sqlResultBox(tab, box, n, sql) {
     const head = t('sql.resultPrompt', { n, first: plain(sql.split('\n')[0]).slice(0, 80) })
       + (cols.length ? `\n${t('sql.columns', { cols: cols.join(' | ') })}` : '');
     const body = rows ? `\n\`\`\`\n${rows}\n\`\`\`` : `\n${t('sql.noRows')}`;
-    if (await sendToChat(tab, head + body, { show: false })) form.remove();
+    if (await sendToChat(tab, head + body, { show: false, button: send })) form.remove();
   };
   const actions = el('div', 'answer-actions');
   actions.append(cancel, send);
