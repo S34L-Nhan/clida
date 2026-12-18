@@ -5270,9 +5270,26 @@ function sqlResultBox(tab, box, n, sql) {
 }
 
 // ---- the merge requests page ----------------------------------------------------------------
-// What waits for the user's review on GitLab, and their own open merge requests, each with where
-// it stands and the chats that name it. One click starts a review, has the chat look at new
-// commits, or work in the requested changes.
+// Every open merge request of the projects the user works in, on every GitLab glab is signed in
+// to (clida/mrs.py): by default the ones nobody has reviewed yet, else all, the ones asking for the
+// user's review, or their own; by author and by a search. Each shows every reviewer's state, and
+// the user approves, takes an approval back or requests changes from here, or has a chat review it.
+
+const MR_VIEWS = ['pending', 'all', 'asked', 'mine'];
+const MR_REVIEWED = ['REVIEWED', 'REQUESTED_CHANGES', 'APPROVED'];
+const mrFilter = () => (state.mrFilter ||= { view: 'pending', author: '', query: '', ...store.get('mrFilter', {}) });
+
+const mrInView = (row, view) => (view === 'pending' ? !row.draft && !row.reviewed_any
+  : view === 'asked' ? row.asked : view === 'mine' ? row.mine : true);
+
+function mrMatches(row) {
+  const { view, author, query } = mrFilter();
+  if (!mrInView(row, view) || (author && row.author !== author)) return false;
+  const words = query.trim().toLowerCase();
+  if (!words) return true;
+  const text = [`!${row.iid}`, row.title, row.author, row.author_name, row.source, row.project].join(' ').toLowerCase();
+  return words.split(/\s+/).every((word) => text.includes(word));
+}
 
 function openMrPage() {
   const dialog = $('#mr-dialog');
@@ -5281,12 +5298,12 @@ function openMrPage() {
 }
 
 async function loadMrs(fresh) {
-  state.mrPage = { ...(state.mrPage || {}), loading: true };
+  state.mrPage = { ...(state.mrPage || {}), loading: true, error: null };
   renderMrPage();
   try {
     state.mrPage = { data: await api('GET', `/api/mrs${fresh ? '?fresh=1' : ''}`) };
   } catch (e) {
-    state.mrPage = { error: e.message };
+    state.mrPage = { ...state.mrPage, loading: false, error: e.message };
   }
   renderMrPage();
 }
@@ -5304,50 +5321,99 @@ function renderMrPage() {
   for (const message of data?.errors || []) parts.push(el('p', 'settings-hint settings-warn', message));
   if (data && data.hosts === 0) parts.push(el('p', 'settings-hint settings-warn', t('mr.noHosts')));
   if (data) {
-    parts.push(mrSection('review', data.review), mrSection('mine', data.mine));
+    parts.push(mrFilterBar(data.rows));
+    const list = el('div', 'mr-list');
+    state.mrList = list;
+    parts.push(list);
   } else if (loading) parts.push(el('p', 'settings-hint', t('mr.loadingLong')));
   body.replaceChildren(...parts);
+  if (data) renderMrList();
 }
 
-function mrSection(kind, rows) {
-  const section = el('section', 'conn-section');
-  section.append(el('h3', '', t(`mr.${kind}`, { n: rows.length })));
-  if (!rows.length) section.append(el('p', 'settings-hint', t(`mr.${kind}None`)));
-  for (const mr of rows) section.append(mrRow(kind, mr));
-  return section;
+function mrFilterBar(rows) {
+  const filter = mrFilter();
+  const bar = el('div', 'mr-filters');
+  const view = el('select');
+  for (const key of MR_VIEWS) {
+    const option = el('option', '', t(`mr.view.${key}`, { n: rows.filter((row) => mrInView(row, key)).length }));
+    option.value = key;
+    view.append(option);
+  }
+  view.value = filter.view;
+  const author = el('select');
+  const everyone = el('option', '', t('mr.allAuthors'));
+  everyone.value = '';
+  author.append(everyone);
+  const names = new Map(rows.map((row) => [row.author, row.author_name || row.author]));
+  for (const [name, full] of [...names].sort((a, b) => a[1].localeCompare(b[1]))) {
+    const option = el('option', '', full);
+    option.value = name;
+    author.append(option);
+  }
+  author.value = names.has(filter.author) ? filter.author : '';
+  const search = el('input', 'mr-search');
+  search.type = 'search';
+  search.placeholder = t('mr.search');
+  search.value = filter.query;
+  const changed = () => {
+    Object.assign(filter, { view: view.value, author: author.value, query: search.value });
+    store.set('mrFilter', filter);
+    renderMrList();
+  };
+  view.onchange = changed;
+  author.onchange = changed;
+  search.oninput = changed;
+  bar.append(view, author, search);
+  return bar;
+}
+
+function renderMrList() {
+  const list = state.mrList;
+  const rows = state.mrPage?.data?.rows;
+  if (!list || !rows) return;
+  const shown = rows.filter(mrMatches);
+  const projects = new Set(rows.map((row) => row.project));
+  list.replaceChildren(...(shown.length ? shown.map((row) => mrRow(row, projects.size > 1))
+    : [el('p', 'settings-hint', t(`mr.none.${mrFilter().view}`))]));
 }
 
 function mrBadge(text, cls = '') {
   return el('span', `mr-badge ${cls}`, text);
 }
 
-function mrRow(kind, mr) {
-  const row = el('div', 'conn-row mr-row');
+const REVIEW_STATE_CLASS = { APPROVED: 'good', REQUESTED_CHANGES: 'bad', REVIEWED: 'warn', REVIEW_STARTED: 'warn' };
+
+function mrRow(row, withProject) {
+  const box = el('div', 'conn-row mr-row');
   const what = el('div', 'conn-what');
-  const title = el('a', 'mr-title', `!${mr.iid} ${mr.title}`);
-  title.href = mr.url;
+  const title = el('a', 'mr-title', `!${row.iid} ${row.title}`);
+  title.href = row.url;
   title.onclick = (ev) => {
     ev.preventDefault();
-    openExternal(mr.url);
+    openExternal(row.url);
   };
+  const when = row.created ? dates().short.format(new Date(row.created)) : '';
+  const meta = el('div', 'mr-meta', [row.mine ? t('mr.byYou') : row.author_name || row.author,
+    withProject ? row.project : '', when && t('mr.created', { when })].filter(Boolean).join(' · '));
   const badges = el('div', 'mr-badges');
-  if (kind === 'review') {
-    badges.append(mrBadge(mr.author || ''));
-    if (mr.approved_by_me) badges.append(mrBadge(t('mr.approvedByMe'), 'good'));
-    if (!mr.reviewed) badges.append(mrBadge(t('mr.notReviewed'), 'warn'));
-    else if (mr.new_pushes) badges.append(mrBadge(t('mr.newPushes', { n: mr.new_pushes }), 'warn'));
-  } else {
-    if (mr.open_threads) badges.append(mrBadge(t('mr.openThreads', { n: mr.open_threads }), 'warn'));
-    if (mr.approved) badges.append(mrBadge(t('mr.approved'), 'good'));
+  if (row.draft) badges.append(mrBadge(t('mr.draft')));
+  if (!row.reviewed_any) badges.append(mrBadge(t('mr.noReview'), 'warn'));
+  for (const reviewer of row.reviewers) {
+    const who = reviewer.user === state.mrPage?.data?.me?.[row.host] ? t('mr.you') : reviewer.user;
+    badges.append(mrBadge(`${who}: ${t(`mr.rstate.${reviewer.state || 'UNREVIEWED'}`)}`, REVIEW_STATE_CLASS[reviewer.state] || ''));
   }
-  if (mr.draft) badges.append(mrBadge(t('mr.draft')));
-  if (mr.pipeline) badges.append(mrBadge(t('mr.pipeline', { status: mr.pipeline }), mr.pipeline === 'success' ? 'good' : mr.pipeline === 'failed' ? 'bad' : ''));
-  if (mr.conflicts) badges.append(mrBadge(t('mr.conflicts'), 'bad'));
-  if (mr.behind) badges.append(mrBadge(t('mr.behind', { n: mr.behind, target: mr.target }), mr.behind > 50 ? 'warn' : ''));
-  what.append(title, badges);
-  if (mr.chats?.length) {
+  for (const user of row.approved_by.filter((name) => !row.reviewers.some((r) => r.user === name))) {
+    badges.append(mrBadge(`${user}: ${t('mr.rstate.APPROVED')}`, 'good'));
+  }
+  if (row.new_pushes) badges.append(mrBadge(t('mr.newPushes', { n: row.new_pushes }), 'warn'));
+  if (row.threads_open) badges.append(mrBadge(t('mr.openThreads', { n: row.threads_open }), 'warn'));
+  if (row.pipeline) badges.append(mrBadge(t('mr.pipeline', { status: row.pipeline }), row.pipeline === 'success' ? 'good' : row.pipeline === 'failed' ? 'bad' : ''));
+  if (row.conflicts) badges.append(mrBadge(t('mr.conflicts'), 'bad'));
+  if (row.behind) badges.append(mrBadge(t('mr.behindTarget', { target: row.target }), 'warn'));
+  what.append(title, meta, badges);
+  if (row.chats?.length) {
     const chats = el('div', 'mr-chats');
-    for (const chat of mr.chats) {
+    for (const chat of row.chats) {
       const link = el('button', 'link-btn', chat.title);
       link.type = 'button';
       link.onclick = () => {
@@ -5359,26 +5425,55 @@ function mrRow(kind, mr) {
     what.append(chats);
   }
   const actions = el('div', 'conn-actions');
-  const chat = mr.chats?.[0];
   const button = (label, onclick, cls = 'btn') => {
     const b = el('button', cls, label);
     b.type = 'button';
+    b.disabled = !!row.busy;
     b.onclick = onclick;
     actions.append(b);
   };
-  if (kind === 'review') {
-    if (chat && mr.new_pushes) button(t('mr.reviewAgain'), () => inChat(chat.id, t('mr.reviewAgainPrompt', { url: mr.url })), 'btn primary');
-    if (!chat || !mr.reviewed) button(t('mr.startReview'), () => startMrChat(mr, `${t('mr.reviewTitle')} !${mr.iid}`, reviewCommand(mr.url)), chat ? 'btn' : 'btn primary');
+  const chat = row.chats?.[0];
+  if (!row.mine) {
+    if (row.approved_by_me) button(t('mr.unapprove'), () => mrAct(row, 'unapprove'));
+    else if (row.can_approve) button(t('mr.approve'), () => mrAct(row, 'approve'), 'btn approve');
+    if (row.my_state !== 'REQUESTED_CHANGES') button(t('mr.requestChanges'), () => mrAct(row, 'request_changes'), 'btn danger');
+    const reviewedByMe = row.approved_by_me || MR_REVIEWED.includes(row.my_state);
+    if (chat && row.new_pushes) button(t('mr.reviewAgain'), () => inChat(chat.id, t('mr.reviewAgainPrompt', { url: row.url })), 'btn primary');
+    if (!chat || !reviewedByMe) button(t('mr.startReview'), () => startMrChat(row, `${t('mr.reviewTitle')} !${row.iid}`, reviewCommand(row.url)));
   } else {
-    if (mr.open_threads) button(t('mr.fixThreads'), () => (chat ? inChat(chat.id, t('mr.fixThreadsPrompt', { url: mr.url })) : startMrChat(mr, `!${mr.iid}`, t('mr.fixThreadsPrompt', { url: mr.url }))), 'btn primary');
-    if (mr.conflicts || mr.behind > 50) button(t('mr.resolve'), () => (chat ? inChat(chat.id, t('mr.resolvePrompt', { url: mr.url })) : startMrChat(mr, `!${mr.iid}`, t('mr.resolvePrompt', { url: mr.url }))));
+    if (row.threads_open) button(t('mr.fixThreads'), () => (chat ? inChat(chat.id, t('mr.fixThreadsPrompt', { url: row.url })) : startMrChat(row, `!${row.iid}`, t('mr.fixThreadsPrompt', { url: row.url }))), 'btn primary');
+    if (row.conflicts || row.behind) button(t('mr.resolve'), () => (chat ? inChat(chat.id, t('mr.resolvePrompt', { url: row.url })) : startMrChat(row, `!${row.iid}`, t('mr.resolvePrompt', { url: row.url }))));
   }
   if (chat) button(t('mr.openChat'), () => {
     $('#mr-dialog').close();
     openSession(chat.id);
   });
-  row.append(what, actions);
-  return row;
+  box.append(what, actions);
+  return box;
+}
+
+// Approve, take the approval back, or request changes, as the user: asked first, since it shows on
+// GitLab for everyone. An approval holds the version shown here; GitLab refuses it after a new push.
+async function mrAct(row, action) {
+  const subject = el('strong', '', `!${row.iid} ${row.title}`);
+  if (!(await ask({ title: t(`mr.act.${action}.title`), text: textWith(`mr.act.${action}.text`, { mr: subject }),
+    yes: t(`mr.act.${action}.yes`), danger: action === 'request_changes' }))) return;
+  row.busy = true;
+  renderMrList();
+  try {
+    const fresh = await api('POST', '/api/mrs/action', { url: row.url, action, sha: action === 'approve' ? row.head_sha : null });
+    const rows = state.mrPage?.data?.rows || [];
+    const at = rows.findIndex((other) => other.url === row.url);
+    if (at >= 0 && fresh.url) rows[at] = { ...rows[at], ...fresh, busy: false };
+    toast(t(`mr.act.${action}.done`, { iid: row.iid }));
+    for (const tab of state.tabs) tab.ctxSignature = null;  // the chips show the new state
+    state.mrStates?.delete(row.url);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    row.busy = false;
+    renderMrList();
+  }
 }
 
 const reviewCommand = (url) => (state.reviewCommand || '/code-review {url}').replaceAll('{url}', url).replaceAll('{mr}', url);

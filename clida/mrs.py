@@ -41,8 +41,8 @@ def parse(url: str):
     return (m["host"], m["project"], int(m["iid"])) if m else None
 
 
-def _api(host: str, path: str):
-    return _glab_api(host, path)
+def _api(host: str, path: str, *args):
+    return _glab_api(host, path, *args)
 
 
 def _project_path(project) -> str:
@@ -100,82 +100,173 @@ def _pushes_since(host: str, base: str, since) -> int:
     return sum(1 for version in versions if since and (version.get("created_at") or "") > since)
 
 
-def _open_threads(host: str, base: str) -> int:
-    discussions = _api(host, f"{base}/discussions?per_page=100") or []
-    count = 0
-    for discussion in discussions:
-        notes = discussion.get("notes") or []
-        if notes and notes[0].get("resolvable") and not notes[0].get("resolved"):
-            count += 1
-    return count
+# Everything the merge requests page shows of one merge request, in one GraphQL query per project:
+# every reviewer's state (approved, changes requested, reviewed) comes only from GraphQL.
+_FIELDS = """iid title webUrl draft sourceBranch targetBranch createdAt updatedAt diffHeadSha
+  project { fullPath }
+  author { username name }
+  approvedBy { nodes { username } }
+  reviewers { nodes { username mergeRequestInteraction { reviewState } } }
+  headPipeline { status }
+  conflicts detailedMergeStatus divergedFromTargetBranch
+  resolvableDiscussionsCount resolvedDiscussionsCount
+  userPermissions { canApprove }"""
+_PROJECT_QUERY = ("query($path: ID!, $after: String) { project(fullPath: $path) { mergeRequests(state: opened, "
+                  "first: 100, after: $after, sort: UPDATED_DESC) { pageInfo { hasNextPage endCursor } nodes { %s } } } }"
+                  % _FIELDS)
+_MINE_QUERY = ("{ currentUser { username reviewRequestedMergeRequests(state: opened, first: 100) { nodes { %s } } "
+               "authoredMergeRequests(state: opened, first: 100) { nodes { %s } } } }" % (_FIELDS, _FIELDS))
+_ONE_QUERY = "query($path: ID!, $iid: String!) { currentUser { username } project(fullPath: $path) { mergeRequest(iid: $iid) { %s } } }" % _FIELDS
+PAGES_MAX = 5  # 500 open merge requests per project
+REVIEWED = ("REVIEWED", "REQUESTED_CHANGES", "APPROVED")  # a reviewer's states that are a review given
 
 
-def _review_row(host: str, me: str, mr: dict) -> dict:
-    base = f"projects/{mr['project_id']}/merge_requests/{mr['iid']}"
-    detail = _api(host, f"{base}?include_diverged_commits_count=true") or mr
-    try:
-        approvals = _api(host, f"{base}/approvals")
-    except ConnectorError:
-        approvals = None
-    row = _summary(detail, approvals)
-    row["host"] = host
-    row["reviewed"] = _last_activity(host, base, me)
-    row["new_pushes"] = _pushes_since(host, base, row["reviewed"]) if row["reviewed"] else None
-    row["approved_by_me"] = me in row["approved_by"]
-    return row
+def _graphql(host: str, query: str, **variables) -> dict:
+    args = ["-f", f"query={query}"]
+    for name, value in variables.items():
+        if value is not None:
+            args += ["-f", f"{name}={value}"]
+    answer = _api(host, "graphql", *args) or {}
+    if answer.get("errors"):
+        raise ConnectorError("; ".join(str(e.get("message")) for e in answer["errors"][:3]))
+    return answer.get("data") or {}
 
 
-def _own_row(host: str, mr: dict) -> dict:
-    base = f"projects/{mr['project_id']}/merge_requests/{mr['iid']}"
-    detail = _api(host, f"{base}?include_diverged_commits_count=true") or mr
-    try:
-        approvals = _api(host, f"{base}/approvals")
-    except ConnectorError:
-        approvals = None
-    row = _summary(detail, approvals)
-    row["host"] = host
-    row["open_threads"] = _open_threads(host, base)
-    return row
+def _row(host: str, me: str, node: dict) -> dict:
+    """A merge request as the page shows it, with where the user stands in it."""
+    reviewers = [{"user": r.get("username"), "state": ((r.get("mergeRequestInteraction") or {}).get("reviewState"))}
+                 for r in (node.get("reviewers") or {}).get("nodes") or []]
+    approved_by = [a.get("username") for a in (node.get("approvedBy") or {}).get("nodes") or []]
+    threads = node.get("resolvableDiscussionsCount") or 0
+    mine = next((r for r in reviewers if r["user"] == me), None)
+    author = node.get("author") or {}
+    return {
+        "url": node.get("webUrl"), "iid": int(node.get("iid") or 0), "title": node.get("title"), "host": host,
+        "project": (node.get("project") or {}).get("fullPath"), "author": author.get("username"),
+        "author_name": author.get("name"), "draft": bool(node.get("draft")), "created": node.get("createdAt"),
+        "updated": node.get("updatedAt"), "head_sha": node.get("diffHeadSha"), "source": node.get("sourceBranch"),
+        "target": node.get("targetBranch"), "approved_by": approved_by, "reviewers": reviewers,
+        "pipeline": ((node.get("headPipeline") or {}).get("status") or "").lower() or None,
+        "conflicts": bool(node.get("conflicts")), "merge_status": (node.get("detailedMergeStatus") or "").lower(),
+        "behind": bool(node.get("divergedFromTargetBranch")),
+        "threads": threads, "threads_open": threads - (node.get("resolvedDiscussionsCount") or 0),
+        "can_approve": bool((node.get("userPermissions") or {}).get("canApprove")),
+        "mine": author.get("username") == me, "asked": mine is not None, "my_state": mine["state"] if mine else None,
+        "approved_by_me": me in approved_by,
+        # Reviewed by anyone: an approval, a reviewer's review, or a review thread.
+        "reviewed_any": bool(approved_by) or any(r["state"] in REVIEWED for r in reviewers) or threads > 0,
+        "new_pushes": None,
+    }
 
 
-def inbox(fresh: bool = False) -> dict:
-    """{"review": [...], "mine": [...], "errors": [...]} over every GitLab glab knows: open merge
-    requests the user is asked to review, and their own open ones, each with where it stands."""
+def _project_rows(host: str, me: str, project: str) -> list:
+    rows, after = [], None
+    for _ in range(PAGES_MAX):
+        found = ((_graphql(host, _PROJECT_QUERY, path=project, after=after).get("project") or {}).get("mergeRequests") or {})
+        rows += [_row(host, me, node) for node in found.get("nodes") or []]
+        page = found.get("pageInfo") or {}
+        if not page.get("hasNextPage"):
+            break
+        after = page.get("endCursor")
+    return rows
+
+
+def _new_pushes(row: dict, me: str):
+    """For a merge request the user reviewed: how many pushes came after their last comment or approval."""
+    base = f"projects/{_project_path(row['project'])}/merge_requests/{row['iid']}"
+    since = _last_activity(row["host"], base, me)
+    return _pushes_since(row["host"], base, since) if since else None
+
+
+def board(projects=(), fresh: bool = False) -> dict:
+    """Every open merge request of the given projects ((host, path) pairs, the user's local checkouts)
+    and of the projects the user is asked to review in or wrote one in, on every GitLab glab knows:
+    {"rows": [...], "me": {host: username}, "errors": [...], "hosts": n}."""
     with _inbox_lock:
-        return _cached("inbox", INBOX_TTL, _load_inbox, fresh)
+        return _cached(("board", tuple(sorted(projects))), INBOX_TTL, lambda: _load_board(projects), fresh)
 
 
-def _load_inbox() -> dict:
-    review, mine, errors = [], [], []
+def _load_board(projects) -> dict:
+    rows, errors, me_of = {}, [], {}
     jobs = []
-    signed_in = 0
     for host in _glab_hosts():
         try:
-            me = (_api(host, "user") or {}).get("username")
-            if not me:
-                continue
-            signed_in += 1
-            asked = _api(host, f"merge_requests?scope=all&state=opened&reviewer_username={quote(me)}&per_page=50") or []
-            own = _api(host, f"merge_requests?scope=all&state=opened&author_username={quote(me)}&per_page=50") or []
+            data = (_graphql(host, _MINE_QUERY).get("currentUser") or {})
         except ConnectorError as e:
             if "401" not in str(e):  # a host glab knows but is not signed in to: nothing to show there
                 errors.append(f"{host}: {e}")
             continue
-        jobs += [("review", host, me, mr) for mr in asked] + [("mine", host, me, mr) for mr in own]
+        me = data.get("username")
+        if not me:
+            continue
+        me_of[host] = me
+        wanted = {path for h, path in projects if h == host}
+        for key in ("reviewRequestedMergeRequests", "authoredMergeRequests"):
+            for node in (data.get(key) or {}).get("nodes") or []:
+                row = _row(host, me, node)
+                rows[row["url"]] = row
+                wanted.add(row["project"])
+        jobs += [(host, me, path) for path in wanted if path]
     with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
-        futures = {pool.submit(_review_row if kind == "review" else _own_row, *((host, me, mr) if kind == "review" else (host, mr))): (kind, mr)
-                   for kind, host, me, mr in jobs}
+        futures = {pool.submit(_project_rows, *job): job for job in jobs}
         for future in concurrent.futures.as_completed(futures):
-            kind, mr = futures[future]
             try:
-                row = future.result()
+                for row in future.result():
+                    rows[row["url"]] = row
             except ConnectorError as e:
-                errors.append(f"!{mr.get('iid')}: {e}")
-                row = _summary(mr)
-            (review if kind == "review" else mine).append(row)
-    order = lambda row: row.get("updated") or ""
-    return {"review": sorted(review, key=order, reverse=True), "mine": sorted(mine, key=order, reverse=True),
-            "errors": errors, "loaded": time.time(), "hosts": signed_in}
+                errors.append(f"{futures[future][2]}: {e}")
+        # Pushes since the user's own review: only for the ones they reviewed (two REST calls each).
+        checked = [row for row in rows.values()
+                   if row["asked"] and (row["approved_by_me"] or row["my_state"] in REVIEWED)]
+        for row, pushes in zip(checked, pool.map(lambda r: _safe(_new_pushes, r, me_of[r["host"]]), checked)):
+            row["new_pushes"] = pushes
+    order = sorted(rows.values(), key=lambda row: row.get("updated") or "", reverse=True)
+    return {"rows": order, "me": me_of, "errors": errors, "loaded": time.time(), "hosts": len(me_of)}
+
+
+def _safe(fn, *args):
+    try:
+        return fn(*args)
+    except ConnectorError:
+        return None
+
+
+# Withdrawing a change request (mergeRequestDestroyRequestedChanges) is in GitLab's schema but switched off
+# on 19.7; an approval later replaces the request.
+ACTIONS = ("approve", "unapprove", "request_changes")
+
+
+def act(url: str, action: str, sha=None) -> dict:
+    """Approve a merge request or take the approval back, or request changes, as the user glab is
+    signed in as; the merge request's row afterwards. sha: approve only this
+    version (GitLab refuses if someone pushed since the page showed it)."""
+    found = parse(url)
+    if found is None or action not in ACTIONS:
+        raise ConnectorError(tr("Unbekannte Aktion", "Unknown action"))
+    host, project, iid = found
+    base = f"projects/{_project_path(project)}/merge_requests/{iid}"
+    if action == "approve":
+        _api_post(host, f"{base}/approve", *(["-f", f"sha={sha}"] if sha else []))
+    elif action == "unapprove":
+        _api_post(host, f"{base}/unapprove")
+    else:
+        name = "mergeRequestRequestChanges"
+        done = _graphql(host, "mutation($path: ID!, $iid: String!) { %s(input: {projectPath: $path, iid: $iid}) { errors } }" % name,
+                        path=project, iid=str(iid))
+        problems = (done.get(name) or {}).get("errors") or []
+        if problems:
+            raise ConnectorError("; ".join(map(str, problems)))
+    with _lock:
+        for key in [k for k in _cache if k == ("state", host, project, iid) or (isinstance(k, tuple) and k[:1] == ("board",))]:
+            del _cache[key]
+    data = _graphql(host, _ONE_QUERY, path=project, iid=str(iid))
+    me = (data.get("currentUser") or {}).get("username")
+    node = (data.get("project") or {}).get("mergeRequest")
+    return _row(host, me, node) if node else {}
+
+
+def _api_post(host: str, path: str, *args):
+    return _glab_api(host, path, "-X", "POST", *args)
 
 
 def remote_project(url: str):

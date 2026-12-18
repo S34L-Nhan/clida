@@ -1148,3 +1148,8 @@ body.mr-dragging, body.mr-dragging * { user-select: none !important; -webkit-use
 .retention { margin: 0 2px 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 60%, var(--border)); border-radius: 8px; font-size: 12px; }
 .retention p { margin: 0 0 6px; }
 .retention .btn { padding: 2px 10px; font-size: 12px; margin-right: 6px; }
+.mr-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.dialog .mr-filters select { width: auto; min-width: 170px; }
+.dialog .mr-filters .mr-search { flex: 1; min-width: 200px; }
+.mr-meta { color: var(--muted); font-size: 12px; margin-top: 1px; }
+.btn.approve:hover { color: var(--ok); border-color: var(--ok); }

@@ -51,6 +51,7 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("GET", rf"/api/sessions/{SID}/where", "where"),
     ("GET", r"/api/mr", "mr_state"),
     ("GET", r"/api/mrs", "mr_inbox"),
+    ("POST", r"/api/mrs/action", "mr_action"),
     ("GET", r"/api/repos", "repos"),
     ("GET", r"/api/worktrees", "worktree_list"),
     ("POST", r"/api/worktrees/remove", "worktree_remove"),
@@ -312,6 +313,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_mr_inbox(self):
         self._send_json(200, self.desk.mr_inbox(fresh=self._query("fresh") == "1"))
+
+    def route_mr_action(self):
+        self._send_json(200, self.desk.mr_action(self._body()))
 
     def route_repos(self):
         self._send_json(200, {"repos": self.desk.repos()})

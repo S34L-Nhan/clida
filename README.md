@@ -107,10 +107,13 @@ Files git does not track (`.env`, `node_modules`) are not in a new worktree, and
 
 ### Merge requests
 
-*Merge Requests* at the bottom of the sidebar lists, over every GitLab glab is signed in to:
+*Merge Requests* at the bottom of the sidebar lists every open merge request of the projects your checkouts belong to, and of the ones you review or write merge requests in, on every GitLab glab is signed in to (one GraphQL query per project). Views: *Noch ohne Review* (not reviewed yet, the default: no approval, no reviewer's review, no review thread, no drafts), *Alle offenen* (all open), *Mir zugewiesen* (assigned to you as reviewer) and *Meine* (your own), with each view's count; filter by author, and search title, !number and branch. The choice is kept.
 
-- **Zu prüfen** (to review): open merge requests that ask for your review, with *noch nicht geprüft* (not reviewed yet), *n neue Pushes seit deinem Review* (new pushes since your last comment or approval), approvals, pipeline, conflicts and commits behind. *Review starten* (start review) opens a new chat in your checkout of the project (in a folder named like "review", if you have one) and sends the review command, by default `/sherlock-holmes {url}` if that skill is installed, else `/code-review {url}` (change it on the *Makros* page). *Neue Commits prüfen* (review new commits) asks the chat that reviewed it to look again.
-- **Meine offenen** (my open ones): your own, with open threads; *Änderungen umsetzen* (work in changes) and *Aktualisieren / Konflikt lösen* (update / resolve conflict) send that to the chat that names the merge request, or start one.
+Each merge request shows every reviewer's state (*genehmigt* approved, *Änderungen angefordert* changes requested, *kommentiert* commented, *prüft gerade* reviewing), open threads, pipeline, conflicts, whether it is behind its target, and for one you reviewed the pushes since then.
+
+- **Genehmigen** (approve), **Freigabe zurückziehen** (revoke approval) and **Änderungen anfordern** (request changes) act on GitLab in your name, after a question. An approval holds the version the page shows: after a new push GitLab refuses it. A change request ends when you approve; GitLab 19.7 offers no other way to withdraw it.
+- **Review starten** (start review) opens a new chat in your checkout of the project (in a folder named like "review", if you have one) and sends the review command, by default `/sherlock-holmes {url}` if that skill is installed, else `/code-review {url}` (change it on the *Makros* page). **Neue Commits prüfen** (review new commits) asks the chat that reviewed it to look again.
+- On your own: **Änderungen umsetzen** (work in changes) and **Aktualisieren / Konflikt lösen** (update / resolve conflict) go to the chat that names the merge request, or start one.
 
 Each row links the chats that name the merge request.
 
@@ -202,7 +205,7 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
   - `registry.py` reads the state each running CLI reports in `~/.claude/sessions/`.
   - `worktrees.py` makes, merges and removes the worktrees of chats started in one, and lists the branches the new-chat dialog offers.
   - `commits.py` commits the files ticked in the changes view and pushes their branch.
-  - `mrs.py` asks GitLab through glab where a merge request stands, and builds the merge requests page.
+  - `mrs.py` asks GitLab through glab where a merge request stands, builds the merge requests page (GraphQL), and approves or requests changes.
   - `wtadmin.py` lists all worktrees of a repository and removes done ones, says where a folder stands in git (the bar under a chat's header), and fast-forwards the main checkout.
   - `macros.py` keeps the prompt macros and the review command.
   - `connectors.py` lists the accesses of the settings' connectors tab (glab, Git Credential Manager, `claude mcp`) and renews or revokes them through those tools.

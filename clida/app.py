@@ -1139,25 +1139,40 @@ class Desk:
                         tops.setdefault(found, top)
         return tops
 
-    def mr_inbox(self, fresh: bool = False) -> dict:
-        """The review page: merge requests waiting for the user's review and their own open ones,
-        each with the chats that name it (newest first) and the local checkout of its project."""
-        try:
-            data = mrs.inbox(fresh=fresh)
-        except connectors.ConnectorError as e:
-            raise HttpError(502, str(e))
+    def _mr_chats(self) -> dict:
+        """merge request address -> the chats that name it, newest first."""
         chats = {}
         for session in self.sessions()["sessions"]:
             for url in (session.get("refs") or {}).get("mrs", []):
                 chats.setdefault(url, []).append({"id": session["id"], "title": session["title"], "mtime": session["mtime"]})
+        return {url: sorted(found, key=lambda c: -c["mtime"])[:5] for url, found in chats.items()}
+
+    def mr_inbox(self, fresh: bool = False) -> dict:
+        """The merge requests page: every open merge request of the projects the user's checkouts
+        belong to (and of those they review or write in), each with the chats that name it and the
+        local checkout of its project."""
         folders = self._repo_folders()
-        out = {"review": [], "mine": [], "errors": data["errors"], "loaded": data["loaded"], "hosts": data.get("hosts")}
-        for kind in ("review", "mine"):
-            for row in data[kind]:
-                found = mrs.parse(row.get("url") or "")
-                out[kind].append({**row, "chats": sorted(chats.get(row.get("url"), []), key=lambda c: -c["mtime"])[:5],
-                                  "cwd": folders.get(found[:2]) if found else None})
-        return out
+        try:
+            data = mrs.board(tuple(folders), fresh=fresh)
+        except connectors.ConnectorError as e:
+            raise HttpError(502, str(e))
+        chats = self._mr_chats()
+        rows = [{**row, "chats": chats.get(row["url"], []), "cwd": folders.get((row["host"], row["project"]))}
+                for row in data["rows"]]
+        return {**data, "rows": rows}
+
+    def mr_action(self, body: dict) -> dict:
+        """Approve, take the approval back, or request changes on GitLab; the row afterwards."""
+        url, action, sha = body.get("url"), body.get("action"), body.get("sha")
+        if not isinstance(url, str) or action not in mrs.ACTIONS or (sha is not None and not isinstance(sha, str)):
+            raise HttpError(400, tr("Ungültige Aktion", "Invalid action"))
+        try:
+            row = mrs.act(url, action, sha=sha)
+        except connectors.ConnectorError as e:
+            raise HttpError(409, str(e))
+        folders = self._repo_folders()
+        return {**row, "chats": self._mr_chats().get(row.get("url"), []),
+                "cwd": folders.get((row.get("host"), row.get("project")))}
 
     # -- all worktrees of a repository ------------------------------------------------------------
 
