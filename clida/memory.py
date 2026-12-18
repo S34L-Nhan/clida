@@ -327,10 +327,13 @@ def system_prompt(path: str) -> str:
         f"Damit geht es nach einer Kompaktierung des Kontexts (/compact oder automatisch) ohne Verlust weiter.\n"
         f"- Bei Aufgaben mit mehreren Schritten: anlegen und nach jedem Meilenstein aktualisieren (Lesen und "
         f"Bearbeiten dieser Datei sind ohne Rückfrage erlaubt). Für eine einzelne Frage nicht nötig.\n"
-        f"- Höchstens etwa 40 Zeilen in Stichpunkten: Ziel · Entscheidungen (mit Grund) · Erledigt · "
+        f"- In Stichpunkten, etwa 40 Zeilen: Ziel · Entscheidungen (mit Grund) · Erledigt · Ergebnisse · "
         f"Nächste Schritte · Offene Fragen.\n"
-        f"- Verweise statt Inhalte (Pfad:Zeile, Commit, Ticket); nichts, was im Code, in git oder in CLAUDE.md "
-        f"steht. Bestehende Punkte ändern statt anhängen, Erledigtes kürzen.\n"
+        f"- Verweise statt Inhalte, wo es sich nachlesen lässt (Pfad:Zeile, Commit, Ticket); nichts, was im "
+        f"Code, in git oder in CLAUDE.md steht. Bestehende Punkte ändern statt anhängen, Erledigtes kürzen.\n"
+        f"- Was nur im Gespräch steht und sich nicht nachlesen lässt (Ergebnisse von Subagents oder Recherchen, "
+        f"Auskünfte des Nutzers): unter Ergebnisse mit den wichtigsten konkreten Angaben festhalten (Zahlen, "
+        f"Namen, Daten, Gründe), nicht nur, dass es sie gab; dafür darf der Stand länger werden.\n"
         f"- Gehört der Stand zu einer anderen Aufgabe (etwa nach /clear), ersetze ihn.\n"
         f"- Nach einer Kompaktierung: lies ihn zuerst, dann mach weiter.\n"
         f"Der Nutzer sieht die Datei in CLIDA.",
@@ -339,10 +342,27 @@ def system_prompt(path: str) -> str:
         f"It lets the work go on without loss after the context is compacted (/compact, or automatically).\n"
         f"- For tasks of several steps: create it and update it after each milestone (reading and editing "
         f"this file is allowed without asking). Not needed for a single question.\n"
-        f"- At most about 40 lines of bullet points: goal · decisions (and why) · done · next steps · "
+        f"- Bullet points, about 40 lines: goal · decisions (and why) · done · results · next steps · "
         f"open questions.\n"
-        f"- References instead of contents (path:line, commit, ticket); nothing that is in the code, in git "
-        f"or in CLAUDE.md. Change existing points instead of appending, shorten what is done.\n"
+        f"- References instead of contents where it can be read again (path:line, commit, ticket); nothing that "
+        f"is in the code, in git or in CLAUDE.md. Change existing points instead of appending, shorten what is "
+        f"done.\n"
+        f"- What is only in the conversation and cannot be read again (results of subagents or research, what "
+        f"the user told): under results, with the main particulars (numbers, names, dates, reasons), not only "
+        f"that it was there; the state may get longer for it.\n"
         f"- If the state belongs to another task (after /clear, say), replace it.\n"
         f"- After a compaction: read it first, then go on.\n"
         f"The user sees the file in CLIDA.")
+
+
+def state_update_prompt(path: str) -> str:
+    """What the compact button has Claude do first (Desk.compact): a summary cannot write files."""
+    return tr(
+        f"Bitte bring vor dem Kompaktieren deinen Arbeitsstand in {path} auf den neuesten Stand (Ziel, "
+        f"Entscheidungen mit Grund, Erledigt, Ergebnisse, nächste Schritte, offene Fragen). Halte unter "
+        f"Ergebnisse fest, was nur im Gespräch steht und danach fehlen würde (etwa Berichte von Subagents), mit "
+        f"den konkreten Angaben. Ändere sonst nichts und antworte danach nur mit „Arbeitsstand aktualisiert“.",
+        f"Before the compaction, please bring your working state in {path} up to date (goal, decisions and "
+        f"why, done, results, next steps, open questions). Under results, keep what is only in the "
+        f"conversation and would be missing afterwards (such as subagents' reports), with the particulars. "
+        f"Change nothing else, and then answer only with \"Working state updated\".")

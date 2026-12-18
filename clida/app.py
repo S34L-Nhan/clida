@@ -1116,13 +1116,7 @@ class Desk:
         try:
             if update:
                 path = self.memory.path_for(term.session_id)
-                self._await_turn(term, tr(
-                    f"Bitte bring vor dem Kompaktieren deinen Arbeitsstand in {path} auf den neuesten Stand (Ziel, "
-                    f"Entscheidungen mit Grund, Erledigt, nächste Schritte, offene Fragen; höchstens etwa 40 Zeilen). "
-                    f"Ändere sonst nichts und antworte danach nur mit „Arbeitsstand aktualisiert“.",
-                    f"Before the compaction, please bring your working state in {path} up to date (goal, decisions "
-                    f"and why, done, next steps, open questions; about 40 lines at most). Change nothing else, and "
-                    f"then answer only with \"Working state updated\"."), COMPACT_STATE_WAIT)
+                self._await_turn(term, memory.state_update_prompt(path), COMPACT_STATE_WAIT)
                 if transcripts.compacted_since(transcripts.transcript_paths(term.session_id), begun):
                     # The CLI compacted on its own during that turn (it was near its threshold): a
                     # second one would only summarize the summary.

@@ -75,6 +75,28 @@ class PreCompact(unittest.TestCase):
         self.assertIs(log_lines()[-1]["state"], False)
 
 
+class WhatToKeep(unittest.TestCase):
+    """What is only in the conversation, a subagent's report above all, is kept with its particulars:
+    by the summary, in the working state, and before the compact button's compaction. Left out, as
+    the summary was told before, it was lost (bench/retention.py: 16 % of a report kept, 73 % now)."""
+
+    def test_both_languages(self):
+        for lang, words in (("de", ("Subagents", "konkreten Angaben", "Ergebnisse")),
+                            ("en", ("subagents", "particulars", "results"))):
+            with self.subTest(lang=lang):
+                original, settings._language = settings._language, lang
+                try:
+                    keep = memory.precompact.TEXTS[lang]["keep"]
+                    self.assertIn(words[0], keep)
+                    self.assertIn(words[1], keep)
+                    for text in (memory.system_prompt("/s.md"), memory.state_update_prompt("/s.md")):
+                        self.assertIn(words[2], text)
+                        self.assertIn(words[1], text)
+                    self.assertIn("/s.md", memory.state_update_prompt("/s.md"))
+                finally:
+                    settings._language = original
+
+
 class Permit(unittest.TestCase):
     def setUp(self):
         S.reset()
