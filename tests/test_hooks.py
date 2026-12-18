@@ -2,6 +2,7 @@
 them: python3 -I, their JSON on stdin (findings 6, 7, 9)."""
 
 import json
+import re
 import os
 import subprocess
 import time
@@ -67,7 +68,8 @@ class PreCompact(unittest.TestCase):
         last = log_lines()[-1]
         self.assertEqual((last["session"], last["key"], last["cut"], last["trigger"], last["error"]),
                          (self.chat, self.chat, True, "auto", None))
-        self.assertEqual(last["chars"], out.count("x"), "what went in")
+        inside = re.search(r"<<<CLIDA-STATE-\w+\n(.*)\nCLIDA-STATE-\w+>>>", out, re.S).group(1)
+        self.assertEqual(last["chars"], inside.count("x"), "what went in")  # not the x a temporary folder's name may have
         self.assertEqual(self.m.handovers(self.chat)[-1]["key"], self.chat)
 
     def test_all_of_it_within_what_the_cli_takes(self):
