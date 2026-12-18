@@ -59,8 +59,6 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("POST", r"/api/worktrees/size", "worktree_size"),
     ("GET", r"/api/retention", "retention"),
     ("PUT", r"/api/retention", "set_retention"),
-    ("GET", r"/api/macros", "macros"),
-    ("PUT", r"/api/macros", "set_macros"),
     ("PUT", rf"/api/sessions/{SID}/title", "rename"),
     ("PUT", rf"/api/sessions/{SID}/folder", "move_session"),
     ("PUT", rf"/api/sessions/{SID}/archived", "archive_session"),
@@ -312,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(200, self.desk.mr_state(self._query("url"), fresh=self._query("fresh") == "1"))
 
     def route_mr_inbox(self):
-        self._send_json(200, self.desk.mr_inbox(fresh=self._query("fresh") == "1"))
+        self._send_json(200, self.desk.mr_inbox(fresh=self._query("fresh") == "1", last=self._query("last") == "1"))
 
     def route_mr_action(self):
         self._send_json(200, self.desk.mr_action(self._body()))
@@ -337,12 +335,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_set_retention(self):
         self._send_json(200, self.desk.set_retention(self._body()))
-
-    def route_macros(self):
-        self._send_json(200, self.desk.get_macros())
-
-    def route_set_macros(self):
-        self._send_json(200, self.desk.set_macros(self._body()))
 
     def route_rename(self, sid):
         self._send_json(200, self.desk.rename(sid, self._body().get("title")))

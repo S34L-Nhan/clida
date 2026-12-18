@@ -19,7 +19,6 @@ from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, loc
 from .gitrepo import GitError
 from .keybindings import Keybindings, KeysError
 from .library import Library
-from .macros import Macros
 from .notes import BODY_MAX, PREVIEW_MAX, Notes
 from .search import Search
 from .settings import Settings, tr
@@ -132,7 +131,6 @@ class Desk:
         self.worktrees = Worktrees()
         self.search = Search()
         self.keybindings = Keybindings()
-        self.macros = Macros()
         self._status_seq = itertools.count(1)
         self._rewinding = set()  # chats whose files the CLI is putting back now
         self._rewinding_lock = threading.Lock()
@@ -1106,7 +1104,7 @@ class Desk:
         except connectors.ConnectorError as e:
             raise HttpError(409, str(e))
 
-    # -- where a chat stands: git, merge requests, status card --------------------------------
+    # -- where a chat stands: git, merge requests ---------------------------------------------
 
     def where(self, session_id: str) -> dict:
         """Where the chat's folder stands in git (see wtadmin.where): the CLI's own report of where
@@ -1147,19 +1145,25 @@ class Desk:
                 chats.setdefault(url, []).append({"id": session["id"], "title": session["title"], "mtime": session["mtime"]})
         return {url: sorted(found, key=lambda c: -c["mtime"])[:5] for url, found in chats.items()}
 
-    def mr_inbox(self, fresh: bool = False) -> dict:
+    def mr_inbox(self, fresh: bool = False, last: bool = False) -> dict:
         """The merge requests page: every open merge request of the projects the user's checkouts
         belong to (and of those they review or write in), each with the chats that name it and the
-        local checkout of its project."""
+        local checkout of its project. last: the list as last loaded, at once ({"rows": None} before
+        the first load)."""
         folders = self._repo_folders()
-        try:
-            data = mrs.board(tuple(folders), fresh=fresh)
-        except connectors.ConnectorError as e:
-            raise HttpError(502, str(e))
+        if last:
+            data = mrs.last_board(tuple(folders))
+            if data is None:
+                return {"rows": None}
+        else:
+            try:
+                data = mrs.board(tuple(folders), fresh=fresh)
+            except connectors.ConnectorError as e:
+                raise HttpError(502, str(e))
         chats = self._mr_chats()
         rows = [{**row, "chats": chats.get(row["url"], []), "cwd": folders.get((row["host"], row["project"]))}
                 for row in data["rows"]]
-        return {**data, "rows": rows}
+        return {**data, "rows": rows, "review": mrs.review_command()}
 
     def mr_action(self, body: dict) -> dict:
         """Approve, take the approval back, or request changes on GitLab; the row afterwards."""
@@ -1287,19 +1291,6 @@ class Desk:
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
         os.replace(tmp, CLI_SETTINGS)
         return self.retention()
-
-    # -- prompt macros -------------------------------------------------------------------------
-
-    def get_macros(self) -> dict:
-        return self.macros.snapshot()
-
-    def set_macros(self, body: dict) -> dict:
-        try:
-            return self.macros.update(body.get("macros"), body.get("review"))
-        except ValueError as e:
-            raise HttpError(400, str(e))
-        except OSError as e:
-            raise HttpError(500, tr("Speichern fehlgeschlagen: ", "Saving failed: ") + str(e))
 
     # -- settings ---------------------------------------------------------------------------
 

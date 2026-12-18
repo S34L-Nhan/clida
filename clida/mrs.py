@@ -10,6 +10,7 @@ import threading
 import time
 from urllib.parse import quote
 
+from . import CLAUDE_HOME
 from .connectors import ConnectorError, _glab_api, _glab_hosts
 from .settings import tr
 
@@ -108,16 +109,28 @@ _FIELDS = """iid title webUrl draft sourceBranch targetBranch createdAt updatedA
   approvedBy { nodes { username } }
   reviewers { nodes { username mergeRequestInteraction { reviewState } } }
   headPipeline { status }
-  conflicts detailedMergeStatus divergedFromTargetBranch
-  resolvableDiscussionsCount resolvedDiscussionsCount
+  resolvableDiscussionsCount resolvedDiscussionsCount userNotesCount
   userPermissions { canApprove }"""
-_PROJECT_QUERY = ("query($path: ID!, $after: String) { project(fullPath: $path) { mergeRequests(state: opened, "
-                  "first: 100, after: $after, sort: UPDATED_DESC) { pageInfo { hasNextPage endCursor } nodes { %s } } } }"
-                  % _FIELDS)
+# Whether each can be merged: GitLab works that out per merge request (about 0.6 s of 1.6 s for 56),
+# so it comes in a query of its own, at the same time.
+_MERGE_FIELDS = "iid conflicts detailedMergeStatus divergedFromTargetBranch"
+# What the user's own and review-requested ones need before their project's list comes: which they
+# are, and what the pushes since the user's review depend on.
+_LIGHT_FIELDS = """iid title webUrl draft sourceBranch targetBranch createdAt updatedAt diffHeadSha userNotesCount
+  project { fullPath } author { username name } approvedBy { nodes { username } }
+  reviewers { nodes { username mergeRequestInteraction { reviewState } } }"""
+_LIST_QUERY = ("query($path: ID!, $after: String) { currentUser { username } project(fullPath: $path) { mergeRequests(state: opened, "
+               "first: 100, after: $after, sort: UPDATED_DESC) { pageInfo { hasNextPage endCursor } nodes { %s } } } }")
+_PROJECT_QUERY = _LIST_QUERY % _FIELDS
+_MERGE_QUERY = _LIST_QUERY % _MERGE_FIELDS
 _MINE_QUERY = ("{ currentUser { username reviewRequestedMergeRequests(state: opened, first: 100) { nodes { %s } } "
-               "authoredMergeRequests(state: opened, first: 100) { nodes { %s } } } }" % (_FIELDS, _FIELDS))
-_ONE_QUERY = "query($path: ID!, $iid: String!) { currentUser { username } project(fullPath: $path) { mergeRequest(iid: $iid) { %s } } }" % _FIELDS
+               "authoredMergeRequests(state: opened, first: 100) { nodes { %s } } } }" % (_LIGHT_FIELDS, _LIGHT_FIELDS))
+_ONE_QUERY = ("query($path: ID!, $iid: String!) { currentUser { username } project(fullPath: $path) { mergeRequest(iid: $iid) { %s %s } } }"
+              % (_FIELDS, _MERGE_FIELDS))
 PAGES_MAX = 5  # 500 open merge requests per project
+PUSH_WORKERS = 20  # REST calls at a time for the pushes since the user's review: each is short
+_pushes = {}  # (url, head sha, comments, state) -> pushes since the user's review; holds until one of them changes
+_pushes_lock = threading.Lock()
 REVIEWED = ("REVIEWED", "REQUESTED_CHANGES", "APPROVED")  # a reviewer's states that are a review given
 
 
@@ -155,27 +168,54 @@ def _row(host: str, me: str, node: dict) -> dict:
         "approved_by_me": me in approved_by,
         # Reviewed by anyone: an approval, a reviewer's review, or a review thread.
         "reviewed_any": bool(approved_by) or any(r["state"] in REVIEWED for r in reviewers) or threads > 0,
-        "new_pushes": None,
+        "new_pushes": None, "notes": node.get("userNotesCount"),
     }
 
 
-def _project_rows(host: str, me: str, project: str) -> list:
-    rows, after = [], None
+def _pages(host: str, query: str, project: str):
+    """(the user's name, every node) of a project's open merge requests, page by page."""
+    nodes, after, me = [], None, None
     for _ in range(PAGES_MAX):
-        found = ((_graphql(host, _PROJECT_QUERY, path=project, after=after).get("project") or {}).get("mergeRequests") or {})
-        rows += [_row(host, me, node) for node in found.get("nodes") or []]
+        data = _graphql(host, query, path=project, after=after)
+        me = (data.get("currentUser") or {}).get("username")
+        found = ((data.get("project") or {}).get("mergeRequests") or {})
+        nodes += found.get("nodes") or []
         page = found.get("pageInfo") or {}
         if not page.get("hasNextPage"):
             break
         after = page.get("endCursor")
-    return rows
+    return me, nodes
+
+
+def _project_rows(host: str, project: str) -> list:
+    with concurrent.futures.ThreadPoolExecutor(2) as pair:
+        listed = pair.submit(_pages, host, _PROJECT_QUERY, project)
+        merging = pair.submit(_pages, host, _MERGE_QUERY, project)
+        me, nodes = listed.result()
+        try:
+            merge = {node.get("iid"): node for node in merging.result()[1]}
+        except ConnectorError:
+            merge = {}  # the list still shows, without conflicts and merge status
+    return [_row(host, me, {**node, **merge.get(node.get("iid"), {})}) for node in nodes]
 
 
 def _new_pushes(row: dict, me: str):
-    """For a merge request the user reviewed: how many pushes came after their last comment or approval."""
+    """For a merge request the user reviewed: how many pushes came after their last comment or approval.
+    Two REST calls (GraphQL has no push times here: mergeRequestDiffs is switched off on 19.7), so the
+    answer is kept until a push, a comment or the user's state changes it."""
+    key = (row["url"], row["head_sha"], row["notes"], row["my_state"], row["approved_by_me"])
+    with _pushes_lock:
+        if key in _pushes:
+            return _pushes[key]
     base = f"projects/{_project_path(row['project'])}/merge_requests/{row['iid']}"
-    since = _last_activity(row["host"], base, me)
-    return _pushes_since(row["host"], base, since) if since else None
+    with concurrent.futures.ThreadPoolExecutor(2) as pair:  # both at once: each is a glab process of its own
+        notes = pair.submit(_last_activity, row["host"], base, me)
+        versions = pair.submit(_api, row["host"], f"{base}/versions?per_page=100")
+        since, found = notes.result(), versions.result() or []
+    pushes = sum(1 for version in found if (version.get("created_at") or "") > since) if since else None
+    with _pushes_lock:
+        _pushes[key] = pushes
+    return pushes
 
 
 def board(projects=(), fresh: bool = False) -> dict:
@@ -186,40 +226,66 @@ def board(projects=(), fresh: bool = False) -> dict:
         return _cached(("board", tuple(sorted(projects))), INBOX_TTL, lambda: _load_board(projects), fresh)
 
 
+def last_board(projects=()):
+    """The board as last loaded, however old; None before the first load. The page shows it at once
+    and brings it up to date meanwhile."""
+    with _lock:
+        hit = _cache.get(("board", tuple(sorted(projects))))
+    return hit[1] if hit else None
+
+
 def _load_board(projects) -> dict:
-    rows, errors, me_of = {}, [], {}
-    jobs = []
-    for host in _glab_hosts():
-        try:
-            data = (_graphql(host, _MINE_QUERY).get("currentUser") or {})
-        except ConnectorError as e:
-            if "401" not in str(e):  # a host glab knows but is not signed in to: nothing to show there
-                errors.append(f"{host}: {e}")
-            continue
-        me = data.get("username")
-        if not me:
-            continue
-        me_of[host] = me
-        wanted = {path for h, path in projects if h == host}
-        for key in ("reviewRequestedMergeRequests", "authoredMergeRequests"):
-            for node in (data.get(key) or {}).get("nodes") or []:
-                row = _row(host, me, node)
-                rows[row["url"]] = row
-                wanted.add(row["project"])
-        jobs += [(host, me, path) for path in wanted if path]
-    with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
-        futures = {pool.submit(_project_rows, *job): job for job in jobs}
-        for future in concurrent.futures.as_completed(futures):
+    """All at once: per host the user's own and review-requested merge requests, and the projects of
+    their checkouts. The pushes since the user's reviews start as soon as the first are known; the
+    projects only those name come once that is clear."""
+    rows, errors, me_of, pushes = {}, [], {}, {}
+    hosts = _glab_hosts()
+    with concurrent.futures.ThreadPoolExecutor(PUSH_WORKERS) as pool:
+        mine = {pool.submit(_graphql, host, _MINE_QUERY): host for host in hosts}
+        known = {pool.submit(_project_rows, host, path): (host, path) for host, path in projects if host in hosts}
+        signed_out, light = set(), {}
+        for future in concurrent.futures.as_completed(mine):
+            host = mine[future]
+            try:
+                data = future.result().get("currentUser") or {}
+            except ConnectorError as e:
+                signed_out.add(host)
+                if "401" not in str(e):  # a host glab knows but is not signed in to: nothing to show there
+                    errors.append(f"{host}: {e}")
+                continue
+            if not data.get("username"):
+                continue
+            me_of[host] = data["username"]
+            for key in ("reviewRequestedMergeRequests", "authoredMergeRequests"):
+                for node in (data.get(key) or {}).get("nodes") or []:
+                    row = _row(host, data["username"], node)
+                    light.setdefault(row["url"], row)
+                    if row["asked"] and (row["approved_by_me"] or row["my_state"] in REVIEWED) and row["url"] not in pushes:
+                        pushes[row["url"]] = pool.submit(_safe, _new_pushes, row, data["username"])
+        loaded = set()
+        for future in concurrent.futures.as_completed(known):
+            host, path = known[future]
+            loaded.add((host, path))
             try:
                 for row in future.result():
                     rows[row["url"]] = row
             except ConnectorError as e:
-                errors.append(f"{futures[future][2]}: {e}")
-        # Pushes since the user's own review: only for the ones they reviewed (two REST calls each).
-        checked = [row for row in rows.values()
-                   if row["asked"] and (row["approved_by_me"] or row["my_state"] in REVIEWED)]
-        for row, pushes in zip(checked, pool.map(lambda r: _safe(_new_pushes, r, me_of[r["host"]]), checked)):
-            row["new_pushes"] = pushes
+                if host not in signed_out:
+                    errors.append(f"{path}: {e}")
+        # Projects only the user's own merge requests named (another team's, say): their lists too.
+        extra = {(row["host"], row["project"]) for row in light.values()} - loaded
+        later = {pool.submit(_project_rows, host, path): (host, path) for host, path in extra if host in me_of}
+        for future in concurrent.futures.as_completed(later):
+            try:
+                for row in future.result():
+                    rows[row["url"]] = row
+            except ConnectorError as e:
+                errors.append(f"{later[future][1]}: {e}")
+        for url, row in light.items():
+            rows.setdefault(url, row)  # its project's list failed: shown as far as known
+        for url, future in pushes.items():
+            if url in rows:
+                rows[url]["new_pushes"] = future.result()
     order = sorted(rows.values(), key=lambda row: row.get("updated") or "", reverse=True)
     return {"rows": order, "me": me_of, "errors": errors, "loaded": time.time(), "hosts": len(me_of)}
 
@@ -267,6 +333,14 @@ def act(url: str, action: str, sha=None) -> dict:
 
 def _api_post(host: str, path: str, *args):
     return _glab_api(host, path, "-X", "POST", *args)
+
+
+def review_command() -> str:
+    """What "Start review" sends into a new chat ({url}: the merge request): the review skill this was
+    made with if it is installed, else the CLI's built-in /code-review."""
+    if (CLAUDE_HOME / "skills" / "sherlock-holmes").is_dir():
+        return "/sherlock-holmes {url}"
+    return "/code-review {url}"
 
 
 def remote_project(url: str):

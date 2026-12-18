@@ -4704,17 +4704,14 @@ function showSettingsTab(name) {
   $('#keys-body').hidden = name !== 'keys';
   $('#keys-actions').hidden = name !== 'keys';
   $('#connectors-body').hidden = name !== 'connectors';
-  $('#macros-body').hidden = name !== 'macros';
-  $('#macros-actions').hidden = name !== 'macros';
-  $('#settings-actions').hidden = name === 'keys' || name === 'macros';
+  $('#settings-actions').hidden = name === 'keys';
   $('#settings-error').textContent = '';
   if (name === 'keys') openKeysTab();
   if (name === 'connectors') openConnectorsTab();
-  if (name === 'macros') openMacrosTab();
 }
 
 // ---- sending into a chat ------------------------------------------------------------------
-// Macros, answer forms, the status card and the review page type prompts into a chat's own
+// Answer forms, code block buttons and the merge requests page type prompts into a chat's own
 // session: the running terminal, or the chat resumed first (claude --resume), once its CLI says
 // it is ready. submit false only types the text in, for the user to finish and send.
 
@@ -4764,11 +4761,11 @@ async function sendToChat(tab, text, { submit = true, show = !submit } = {}) {
   return true;
 }
 
-// ---- the context bar: where the chat stands, what it is about, prompt macros -------------
+// ---- the context bar: where the chat stands, what it is about ------------------------------
 // Under the header of every chat: its folder's repository, branch and uncommitted files (the
 // CLI's own report of where it works, so also after EnterWorktree), the tickets, merge requests
 // and Sentry issues it names (from its transcript, see transcripts.refs_of), with each merge
-// request's state on GitLab, and the macro button.
+// request's state on GitLab.
 
 const CHIP_TICKETS = 3;
 const CHIP_MRS = 2;
@@ -4862,8 +4859,7 @@ function renderContextBar(tab) {
   const where = tab.where;
   const mrs = refs.mrs.slice(0, CHIP_MRS).map((url) => [url, mrState(url)]);
   const ownWorktree = !!tab.changesCounts?.worktree;  // the worktree bar says where it stands
-  const signature = JSON.stringify([language(), refs, where, mrs, ownWorktree, session?.ghost, session?.kept,
-    state.macros?.length]);
+  const signature = JSON.stringify([language(), refs, where, mrs, ownWorktree, session?.ghost, session?.kept]);
   if (signature === tab.ctxSignature) return;
   tab.ctxSignature = signature;
   const bar = tab.ctxBar;
@@ -4902,63 +4898,8 @@ function renderContextBar(tab) {
     chips.append(more);
   }
   if (chips.childElementCount) parts.push(chips);
-  const actions = el('span', 'ctx-actions');
-  if (!session?.ghost) {
-    const macroBtn = el('button', 'btn', t('macro.button'));
-    macroBtn.title = t('macro.hint');
-    macroBtn.onclick = (ev) => macroMenu(tab, ev, macroBtn);
-    actions.append(macroBtn);
-  }
-  parts.push(actions);
   bar.replaceChildren(...parts);
-  bar.hidden = !session && !where;
-}
-
-// ---- prompt macros --------------------------------------------------------------------------
-
-async function loadMacros() {
-  try {
-    const data = await api('GET', '/api/macros');
-    state.macros = data.macros;
-    state.macrosCustom = data.custom;
-    state.reviewCommand = data.review;
-  } catch {
-    state.macros = [];  // a server from before the macros
-  }
-  for (const tab of state.tabs) renderContextBar(tab);
-}
-
-// The chat's merge request, ticket and branch, for {mr}, {ticket} and {branch} in a macro.
-function macroText(tab, text) {
-  const refs = state.byId.get(tabSession(tab))?.refs || { tickets: [], mrs: [] };
-  const values = { mr: refs.mrs[0], url: refs.mrs[0], ticket: refs.tickets[0]?.[0], branch: tab.where?.branch };
-  let missing = null;
-  const filled = text.replace(/\{(mr|url|ticket|branch)\}/g, (match, name) => {
-    if (!values[name]) missing ||= name;
-    return values[name] || '';
-  });
-  return { text: filled, missing };
-}
-
-function macroMenu(tab, ev, anchor) {
-  const entries = (state.macros || []).map((macro) => ({
-    icon: macro.send ? 'check' : 'pencil',
-    label: macro.label,
-    action: () => runMacro(tab, macro),
-  }));
-  entries.push({ icon: 'settings', label: t('macro.edit'), action: () => { openSettings(); showSettingsTab('macros'); } });
-  showMenu(ev, anchor, entries);
-}
-
-async function runMacro(tab, macro) {
-  const { text, missing } = macroText(tab, macro.text);
-  if (missing && macro.send) {
-    // Without the merge request (or ticket) the prompt would go out half: typed in, to be finished.
-    toast(t('macro.missing', { name: `{${missing}}` }));
-    await sendToChat(tab, text, { submit: false });
-    return;
-  }
-  await sendToChat(tab, text, { submit: macro.send });
+  bar.hidden = !parts.length;
 }
 
 // ---- answering Claude's questions -----------------------------------------------------------
@@ -5298,6 +5239,13 @@ function openMrPage() {
 }
 
 async function loadMrs(fresh) {
+  if (!fresh && !state.mrPage?.data) {
+    // The list as last loaded, at once; the up to date one follows in a few seconds.
+    try {
+      const last = await api('GET', '/api/mrs?last=1');
+      if (last?.rows) state.mrPage = { data: last };
+    } catch { /* a server from before this: just wait for the load */ }
+  }
   state.mrPage = { ...(state.mrPage || {}), loading: true, error: null };
   renderMrPage();
   try {
@@ -5310,6 +5258,9 @@ async function loadMrs(fresh) {
 
 function renderMrPage() {
   const body = $('#mr-body');
+  // Drawn again when the fresh list comes: what is being typed into the search stays, and its place.
+  const typing = document.activeElement?.classList.contains('mr-search') ? document.activeElement : null;
+  const caret = typing ? [typing.selectionStart, typing.selectionEnd] : null;
   const { data, error, loading } = state.mrPage || {};
   const head = el('div', 'conn-head');
   const refresh = el('button', 'btn', t(loading ? 'mr.loading' : 'mr.refresh'));
@@ -5328,6 +5279,11 @@ function renderMrPage() {
   } else if (loading) parts.push(el('p', 'settings-hint', t('mr.loadingLong')));
   body.replaceChildren(...parts);
   if (data) renderMrList();
+  if (caret) {
+    const search = body.querySelector('.mr-search');
+    search?.focus();
+    search?.setSelectionRange(...caret);
+  }
 }
 
 function mrFilterBar(rows) {
@@ -5476,7 +5432,7 @@ async function mrAct(row, action) {
   }
 }
 
-const reviewCommand = (url) => (state.reviewCommand || '/code-review {url}').replaceAll('{url}', url).replaceAll('{mr}', url);
+const reviewCommand = (url) => (state.mrPage?.data?.review || '/code-review {url}').replaceAll('{url}', url);
 
 async function inChat(sid, text) {
   $('#mr-dialog').close();
@@ -5716,81 +5672,6 @@ async function removeWorktrees() {
   loadWorktrees();
 }
 
-// ---- the macros page of the settings ---------------------------------------------------------
-
-function openMacrosTab() {
-  state.macroEdit = (state.macros || []).map((macro) => ({ ...macro }));
-  state.reviewEdit = state.reviewCommand || '';
-  renderMacrosTab();
-}
-
-function renderMacrosTab() {
-  const body = $('#macros-body');
-  const head = el('div', 'conn-head');
-  head.append(el('p', 'settings-hint', t('macro.pageHint')));
-  const rows = state.macroEdit.map((macro, n) => {
-    const row = el('div', 'macro-row');
-    const label = el('input');
-    label.value = macro.label;
-    label.placeholder = t('macro.label');
-    label.maxLength = 40;
-    label.oninput = () => { macro.label = label.value; };
-    const text = el('textarea');
-    text.rows = 1;
-    text.value = macro.text;
-    text.placeholder = t('macro.text');
-    text.oninput = () => { macro.text = text.value; };
-    const send = el('label', 'check-row');
-    const box = el('input');
-    box.type = 'checkbox';
-    box.checked = macro.send;
-    box.onchange = () => { macro.send = box.checked; };
-    send.append(box, el('span', '', t('macro.send')));
-    const remove = el('button', 'icon-btn');
-    remove.type = 'button';
-    remove.title = t('delete');
-    remove.append(icon('trash'));
-    remove.onclick = () => {
-      state.macroEdit.splice(n, 1);
-      renderMacrosTab();
-    };
-    row.append(label, text, send, remove);
-    return row;
-  });
-  const add = el('button', 'btn', t('macro.add'));
-  add.type = 'button';
-  add.onclick = () => {
-    state.macroEdit.push({ label: '', text: '', send: true });
-    renderMacrosTab();
-    body.querySelector('.macro-row:last-of-type input')?.focus();
-  };
-  const review = el('div', 'settings-row');
-  const reviewText = el('div', 'settings-text');
-  reviewText.append(el('label', '', t('macro.review')), el('p', 'settings-hint', t('macro.reviewHint')));
-  const reviewInput = el('input', 'macro-review');
-  reviewInput.value = state.reviewEdit;
-  reviewInput.oninput = () => { state.reviewEdit = reviewInput.value; };
-  review.append(reviewText, reviewInput);
-  body.replaceChildren(head, ...rows, add, review);
-}
-
-async function saveMacros(reset = false) {
-  try {
-    const data = await api('PUT', '/api/macros', reset ? { macros: null, review: null } : {
-      macros: state.macroEdit.filter((m) => m.label.trim() || m.text.trim()), review: state.reviewEdit,
-    });
-    state.macros = data.macros;
-    state.macrosCustom = data.custom;
-    state.reviewCommand = data.review;
-    $('#settings-error').textContent = '';
-    openMacrosTab();
-    for (const tab of state.tabs) renderContextBar(tab);
-    toast(t('macro.saved'));
-  } catch (e) {
-    $('#settings-error').textContent = e.message;
-  }
-}
-
 // ---- keeping the chats: the CLI's cleanupPeriodDays --------------------------------------------
 
 async function checkRetention() {
@@ -5909,10 +5790,6 @@ function wire() {
     button.onclick = () => showSettingsTab(button.dataset.settingsTab);
   }
   $('#keys-save').onclick = saveKeys;
-  $('#macros-save').onclick = () => saveMacros();
-  $('#macros-reset').onclick = async () => {
-    if (await ask({ title: t('macro.resetTitle'), text: t('macro.resetText'), yes: t('macro.reset'), danger: true })) saveMacros(true);
-  };
   $('#keys-discard').onclick = discardKeys;
   $('#keys-reset-all').onclick = resetAllKeys;
   dropZone($('#session-list'), null);
@@ -6078,7 +5955,6 @@ async function start() {
   setHistoryWidth(store.get('historyWidth', HISTORY_WIDTH.start));
   await loadSettings();
   await loadKeys();
-  loadMacros();
   checkRetention();
   translatePage();  // with the user's shortcuts in titles and on the start page
   await refreshSessions();

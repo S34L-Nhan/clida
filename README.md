@@ -45,7 +45,6 @@ Every chat has a bar under its header:
 
 - **Where it works**: the branch (or the commit of a detached HEAD), whether that is a linked worktree, ↑ commits ahead of and ↓ behind its upstream, and files not committed yet. By the CLI's own report of its folder, so also after `EnterWorktree`. A chat in a worktree CLIDA made shows this in the worktree bar instead.
 - **What it is about**: chips for the Jira tickets, merge requests and Sentry issues the chat names, most named first, the ones in its title before all others. A word like `WAWI-1234` counts as a ticket when a Jira link in any chat has that prefix, so `UTF-8` does not. A merge request's chip shows where it stands on GitLab (through glab): ✓ approved, ✓✓ merged, ● pipeline passed, ✗ failed, ⚠ conflict, ↓ commits behind its target; hover for the details. A click opens the chip in the browser; right-click a ticket to make it the chat's title.
-- **Makros** (macros): prompts you send again and again, see [Macros](#macros).
 
 ### Answering Claude
 
@@ -101,18 +100,14 @@ In the chat:
 
 Files git does not track (`.env`, `node_modules`) are not in a new worktree, and the CLI asks once whether you trust the new folder. On WSL, keep such repositories in the Linux file system: a worktree made from `/mnt/c/...` works in WSL, but Windows git and IDEs cannot use it, and checking out there is slow.
 
-### Macros
-
-*Makros* (macros) in the bar under a chat's header types a prompt you send again and again into its session: *Commit & Push*, *Posten* (post), *Neue Commits* (new commits), *Requested changes*, *Merge-Konflikt* (merge conflict), *Sentry-Issue*. `{mr}` becomes the chat's merge request, `{ticket}` its ticket, `{branch}` the branch it works on. A macro without *Senden* (send), or one whose `{mr}` the chat does not name, is only typed in, for you to finish. Change them on the settings' *Makros* page; *Standard wiederherstellen* (restore defaults) brings the defaults back.
-
 ### Merge requests
 
-*Merge Requests* at the bottom of the sidebar lists every open merge request of the projects your checkouts belong to, and of the ones you review or write merge requests in, on every GitLab glab is signed in to (one GraphQL query per project). Views: *Noch ohne Review* (not reviewed yet, the default: no approval, no reviewer's review, no review thread, no drafts), *Alle offenen* (all open), *Mir zugewiesen* (assigned to you as reviewer) and *Meine* (your own), with each view's count; filter by author, and search title, !number and branch. The choice is kept.
+*Merge Requests* at the bottom of the sidebar lists every open merge request of the projects your checkouts belong to, and of the ones you review or write merge requests in, on every GitLab glab is signed in to (GraphQL, the queries at the same time). Opened again, it shows the list as last loaded at once and brings it up to date meanwhile. Views: *Noch ohne Review* (not reviewed yet, the default: no approval, no reviewer's review, no review thread, no drafts), *Alle offenen* (all open), *Mir zugewiesen* (assigned to you as reviewer) and *Meine* (your own), with each view's count; filter by author, and search title, !number and branch. The choice is kept.
 
 Each merge request shows every reviewer's state (*genehmigt* approved, *Änderungen angefordert* changes requested, *kommentiert* commented, *prüft gerade* reviewing), open threads, pipeline, conflicts, whether it is behind its target, and for one you reviewed the pushes since then.
 
 - **Genehmigen** (approve), **Freigabe zurückziehen** (revoke approval) and **Änderungen anfordern** (request changes) act on GitLab in your name, after a question. An approval holds the version the page shows: after a new push GitLab refuses it. A change request ends when you approve; GitLab 19.7 offers no other way to withdraw it.
-- **Review starten** (start review) opens a new chat in your checkout of the project (in a folder named like "review", if you have one) and sends the review command, by default `/sherlock-holmes {url}` if that skill is installed, else `/code-review {url}` (change it on the *Makros* page). **Neue Commits prüfen** (review new commits) asks the chat that reviewed it to look again.
+- **Review starten** (start review) opens a new chat in your checkout of the project (in a folder named like "review", if you have one) and sends `/sherlock-holmes <url>` if that skill is installed, else `/code-review <url>`. **Neue Commits prüfen** (review new commits) asks the chat that reviewed it to look again.
 - On your own: **Änderungen umsetzen** (work in changes) and **Aktualisieren / Konflikt lösen** (update / resolve conflict) go to the chat that names the merge request, or start one.
 
 Each row links the chats that name the merge request.
@@ -199,7 +194,7 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
 
 - `clida/`: the server, Python stdlib only. It listens on `127.0.0.1:47321`.
   - `terminals.py` runs each session as the real `claude` CLI in a pty.
-  - `transcripts.py` indexes the transcripts in `~/.claude/projects/` incrementally, sums tokens and cost, finds the files each chat edited and the tickets, merge requests and Sentry issues it names, keeps its newest status card, copies a chat up to a message for a fork, and keeps the archive of hard links (`keep`, `restore`).
+  - `transcripts.py` indexes the transcripts in `~/.claude/projects/` incrementally, sums tokens and cost, finds the files each chat edited and the tickets, merge requests and Sentry issues it names, copies a chat up to a message for a fork, and keeps the archive of hard links (`keep`, `restore`).
   - `search.py` keeps the full-text index of all prompts and answers (SQLite FTS5 with trigrams), read on incrementally like the chat index.
   - `gitrepo.py` adds what changed in the chat's git repositories. Every git call uses `--no-optional-locks`, so it never blocks Claude's own commits.
   - `registry.py` reads the state each running CLI reports in `~/.claude/sessions/`.
@@ -207,7 +202,6 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
   - `commits.py` commits the files ticked in the changes view and pushes their branch.
   - `mrs.py` asks GitLab through glab where a merge request stands, builds the merge requests page (GraphQL), and approves or requests changes.
   - `wtadmin.py` lists all worktrees of a repository and removes done ones, says where a folder stands in git (the bar under a chat's header), and fast-forwards the main checkout.
-  - `macros.py` keeps the prompt macros and the review command.
   - `connectors.py` lists the accesses of the settings' connectors tab (glab, Git Credential Manager, `claude mcp`) and renews or revokes them through those tools.
   - `keybindings.py` reads and writes the shortcuts: CLIDA's own and the CLI's `~/.claude/keybindings.json`, with the CLI actions the settings list and their defaults.
   - `library.py` (folders, archive), `notes.py`, `settings.py`, `ws.py` (WebSocket for the terminal).
@@ -234,7 +228,7 @@ Anyone who reaches the server can start terminals, so:
 
 ### Data
 
-Everything CLIDA stores is in `~/.clida`: settings, its own keyboard shortcuts, prompt macros, titles, folders, notes, which chat has which worktree, the chat index and the search index (caches, safe to delete), uploads, the server log, and `archive/`, hard links to every transcript (a copy where a link cannot be made), so chats outlive the CLI's cleanup; deleting a chat in CLIDA deletes its link too. The worktrees themselves live in their repositories, in `.claude/worktrees/` (before, next to them in `<repo>.worktrees/`, where older ones stay). A fork is a new transcript in `~/.claude/projects/` next to its original, with a copy of the original's file backups in `~/.claude/file-history/`. Shortcuts for the CLI are saved in its own `~/.claude/keybindings.json`. A file that cannot be read is moved aside as `<name>.corrupt-<time>` instead of being overwritten.
+Everything CLIDA stores is in `~/.clida`: settings, its own keyboard shortcuts, titles, folders, notes, which chat has which worktree, the chat index and the search index (caches, safe to delete), uploads, the server log, and `archive/`, hard links to every transcript (a copy where a link cannot be made), so chats outlive the CLI's cleanup; deleting a chat in CLIDA deletes its link too. The worktrees themselves live in their repositories, in `.claude/worktrees/` (before, next to them in `<repo>.worktrees/`, where older ones stay). A fork is a new transcript in `~/.claude/projects/` next to its original, with a copy of the original's file backups in `~/.claude/file-history/`. Shortcuts for the CLI are saved in its own `~/.claude/keybindings.json`. A file that cannot be read is moved aside as `<name>.corrupt-<time>` instead of being overwritten.
 
 `CLIDA_PORT`, `CLIDA_HOME` and `CLIDA_CLAUDE` (path to the CLI) change the port and paths.
 
