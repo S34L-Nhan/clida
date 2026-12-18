@@ -9,6 +9,7 @@ variants:
   C  all of it in that wording: the working state, the hooks, the state brought up to date before /compact
   D  as C, with results that are only in the conversation kept with their particulars (8ab2009: bench/legacy)
   E  as D, with the working state's notes as whole statements: CLIDA now (clida/precompact.py, clida/memory.py)
+  F  as E, with the hook handing up to 12000 characters of the state to the summary (D, E: 4000; HOOK_LIMITS)
 In the session (bench/material): Claude has three made-up texts read by subagents, which report
 them in full; other tasks read large files in between; facts of a made-up project come up along the
 way, some changed later. Then the sources are deleted and the context compacted (as CLIDA's button
@@ -48,7 +49,23 @@ import legacy  # noqa: E402
 import material  # noqa: E402
 
 VARIANTS = {"A": "CLI allein", "B": "nur Hinweise, bisherige Fassung", "C": "Arbeitsstand, bisherige Fassung",
-            "D": "Arbeitsstand, Ergebnisse mit Angaben", "E": "Arbeitsstand, Notizen in ganzen Aussagen"}
+            "D": "Arbeitsstand, Ergebnisse mit Angaben", "E": "Arbeitsstand, Notizen in ganzen Aussagen",
+            "F": "wie E, Hook gibt bis 12.000 Zeichen des Stands weiter"}
+# Characters of the working state the hook puts into the summary's instructions (STATE_MAX), for the
+# variants with CLIDA's hook: fixed here, so each measures the same whatever clida/ has now.
+HOOK_LIMITS = {"D": 4000, "E": 4000, "F": 12000}
+
+
+def hook_with_limit(out: Path, limit: int) -> Path:
+    """CLIDA's compaction hook as it is, with STATE_MAX = limit: a copy in DIR/hooks (it needs nothing beside it)."""
+    source = Path(__file__).resolve().parent.parent / "clida" / "precompact.py"
+    text = source.read_text()
+    line = re.search(r"^STATE_MAX = \d+", text, re.M)
+    assert line, "STATE_MAX not found in clida/precompact.py"
+    target = out / "hooks" / str(limit) / "precompact.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text[:line.start()] + f"STATE_MAX = {limit}" + text[line.end():])
+    return target
 TURN_LIMIT = 600      # seconds a turn may take
 COMPACT_LIMIT = 900   # seconds a compaction may take
 WEIGHT = {"ja": 1.0, "teilweise": 0.5, "falsch": 0.0, "nein": 0.0}
@@ -101,12 +118,15 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
     def extra(sid):
         if variant == "A":
             return [], dict(own_memory)
-        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E"))
+        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E", "F"))
         if variant in ("B", "C"):  # CLIDA as it was (bench/legacy): its hook, and its system prompt
             for hook in settings["hooks"]["PreCompact"][0]["hooks"]:
                 hook["command"] = hook["command"].replace(str(memory.HOOK), str(legacy.HOOK))
             if args:
                 args = [args[0], legacy.system_prompt(str(memory.DIR / f"{memory.launch_key(args)}.md"))]
+        if variant in HOOK_LIMITS:  # CLIDA's hook, with the variant's limit
+            for hook in settings["hooks"]["PreCompact"][0]["hooks"]:
+                hook["command"] = hook["command"].replace(str(memory.HOOK), str(hook_with_limit(out, HOOK_LIMITS[variant])))
         if variant == "D" and args:  # bench/legacy: the results kept, in terse notes
             args = [args[0], legacy.results_system_prompt(str(memory.DIR / f"{memory.launch_key(args)}.md"))]
         return args, {**settings, **own_memory}
@@ -155,10 +175,10 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
         raise RuntimeError(f"no report of {key} came back")
 
     def compact():
-        if variant in ("C", "D", "E"):  # first the working state, as CLIDA's button does: in each one's wording
+        if variant in ("C", "D", "E", "F"):  # first the working state, as CLIDA's button does: in each one's wording
             path = str(desk.memory.path_for(term.session_id))
             turn("update", {"C": legacy.update_prompt, "D": legacy.results_update_prompt,
-                            "E": memory.state_update_prompt}[variant](path))
+                            "E": memory.state_update_prompt, "F": memory.state_update_prompt}[variant](path))
         log(f"{name}: compact")
         desk.compact(term.id, {"update_state": False})
         begun = time.time()
