@@ -7,7 +7,8 @@ from tests import support as S
 from clida import STATE_DIR, transcripts
 
 # Put together here, so this file's text names no Jira link itself (CLIDA reads chats that show it).
-REAL, FAKE = "https://jira.example" + ".com", "https://j"
+REAL, FAKE = "https://jira.acme" + ".de", "https://j"
+RESERVED = ("https://jira.example" + ".com", "https://jira" + ".test", "https://jira" + ".example", "https://x.y" + ".invalid")
 BROWSE = "/brow" + "se/"
 
 
@@ -18,7 +19,8 @@ class JiraHosts(unittest.TestCase):
 
     def test_only_real_hosts(self):
         chat = S.sid()
-        S.write(chat, [S.user(S.sid(), f"see {REAL}{BROWSE}TEST-5, {FAKE}{BROWSE}ABC-3 and ABC-4")])
+        made_up = " ".join(f"{host}{BROWSE}XYZ-{n}" for n, host in enumerate(RESERVED))
+        S.write(chat, [S.user(S.sid(), f"see {REAL}{BROWSE}TEST-5, {FAKE}{BROWSE}ABC-3 and ABC-4, {made_up}")])
         index = transcripts.Index()
         index.scan()
         infos = [info for info in index.everything() if info["id"] == chat]

@@ -30,6 +30,9 @@ def history(rows):
         for session, when, text, project in rows:
             f.write(json.dumps({"display": text, "pastedContents": {}, "timestamp": int(when * 1000),
                                 "project": project, "sessionId": session}) + "\n")
+    # Written again within the same clock tick at the same size, the file would look unchanged to
+    # prompt_history's cache (size, mtime); the CLI only ever appends to it.
+    transcripts._history_cache.update(key=None)
 
 
 def cost(total: float) -> dict:
@@ -57,6 +60,21 @@ class Gather(unittest.TestCase):
         infos = {a: [{"cost": 2.0, "cost_days": {DAY: 2.0}}, {"cost": 3.0, "cost_days": {DAY: 2.5, "?": 1}}]}
         self.assertEqual(journal.gather({}, infos, set())[a]["cost_days"], {DAY: 3.0})
 
+    def test_cost_carried_to_a_later_day(self):
+        a, mon, tue = S.sid(), "2026-03-09", DAY
+        # Resumed on Tuesday in another folder: its first figure there is Monday's total again.
+        infos = {a: [{"cost": 2.0, "cost_days": {mon: 2.0}}, {"cost": 2.5, "cost_days": {tue: 2.5}}]}
+        self.assertEqual(journal.gather({}, infos, set())[a]["cost_days"], {mon: 2.0, tue: 0.5})
+        # The same, with the carried total booked on Monday in the new transcript (its old messages).
+        infos = {a: [{"cost": 2.5, "cost_days": {mon: 2.0, tue: 0.5}}, {"cost": 2.0, "cost_days": {mon: 2.0}}]}
+        self.assertEqual(journal.gather({}, infos, set())[a]["cost_days"], {mon: 2.0, tue: 0.5})
+
+    def test_deleted_left_out(self):
+        a = S.sid()
+        found = {a: {"project": "/home/u/repo", "prompts": [(at(9), "secret")]}}
+        infos = {a: [{"cost": 1.0, "cost_days": {DAY: 1.0}}]}
+        self.assertEqual(journal.gather(found, infos, set(), deleted={a}), {})
+
 
 class Month(unittest.TestCase):
     def test_figures(self):
@@ -74,7 +92,7 @@ class Month(unittest.TestCase):
         self.assertEqual(got["tickets"], [{"key": "TEST-1", "url": "https://jira/browse/TEST-1", "chats": 2}])
         self.assertEqual(got["hours"][9], 2)
         self.assertEqual(got["first"], "2026-02-27")
-        self.assertEqual(got["previous"], "2026-03-12")  # all before today
+        self.assertEqual(got["previous"], "2026-03-11")  # the 12th has cost only: Claude worked on past midnight
 
     def test_bad_input(self):
         for bad in ("2026-13", "x", None, "2026-3"):
@@ -105,6 +123,7 @@ class DeskDay(unittest.TestCase):
         (CLAUDE_HOME / "history.jsonl").unlink(missing_ok=True)
         for old in JOURNAL_DIR.glob("*.json"):
             old.unlink()
+        journal.DELETED_FILE.unlink(missing_ok=True)
         self.a, self.ghost = S.sid(), S.sid()
         u1 = S.sid()
         S.write(self.a, [
@@ -167,6 +186,27 @@ class DeskDay(unittest.TestCase):
         self.assertIn("--no-session-persistence", args)
         self.assertEqual(args[args.index("--tools") + 1], "")
         self.assertEqual(desk.journal_day(DAY)["summary"]["text"], "- TEST-12: Export repariert")  # kept
+
+    def test_summary_private_and_odd_text(self):
+        self.desk.notes.set_session(self.a, "privat: nicht an Claude")
+        history([(self.a, at(9), "Export repariert? TEST-12 \ud83d", "/tmp")])  # half an emoji
+        verbose = [{"type": "system", "subtype": "init"}, {"type": "assistant"},
+                   {"type": "result", "is_error": False, "result": "- erledigt", "total_cost_usd": 0.01}]
+        desk = Desk(self.fake_cli(verbose))
+        desk.notes = self.desk.notes
+        self.assertEqual(desk.journal_summary({"day": DAY})["summary"]["text"], "- erledigt")
+        with open(self.seen + ".in", encoding="utf-8") as f:
+            sent = f.read()
+        self.assertNotIn("privat", sent)
+        self.assertIn("TEST-12 ?", sent)  # replaced, no crash
+        with open(self.seen + ".args") as f:
+            args = f.read().split("\n")
+        self.assertIn("--strict-mcp-config", args)
+        self.assertEqual(args[args.index("--disallowedTools") + 1], "mcp__*")
+
+    def test_deleted_chat_stays_away(self):
+        self.desk.delete_session(self.ghost)  # only its prompts were left
+        self.assertEqual([chat["id"] for chat in self.desk.journal_day(DAY)["chats"]], [self.a])
 
     def test_summary_error(self):
         desk = Desk(self.fake_cli({"type": "result", "is_error": True, "result": "Credit balance is too low"}))

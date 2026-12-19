@@ -27,7 +27,7 @@ PROJECTS = CLAUDE_HOME / "projects"
 ARCHIVE = STATE_DIR / "archive"
 HISTORY_FILE = CLAUDE_HOME / "history.jsonl"  # every prompt typed, with its session id: kept by the CLI for good
 INDEX_FILE = STATE_DIR / "index.json"
-INDEX_VERSION = 11
+INDEX_VERSION = 12
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # Metadata entries are written with "type" as their first key.
@@ -60,7 +60,9 @@ _TOOL_RESULT = b'"tool_use_id"'
 # What a chat refers to, found in the raw lines of its prompts and answers (tool results left out:
 # a listing of merge requests names many a chat has nothing to do with).
 _MR_URL = re.compile(rb"https?://[\w.-]+(?::\d+)?/[\w.~/-]+?/-/merge_requests/\d+")
-# Only a host with a dot in its name: a made-up link in test data (https://j/browse/ABC-1) teaches nothing.
+# Only a host with a dot in its name, and none of the names reserved for examples and tests (RFC 2606):
+# a made-up link in test data (https://j/browse/ABC-1, jira.example.com) teaches nothing.
+_RESERVED_HOST = re.compile(r"(?:^https?://|\.)(?:example\.(?:com|net|org)|[\w-]+\.(?:example|test|invalid|localhost))$", re.I)
 _JIRA_URL = re.compile(rb"(https?://[\w-]+(?:\.[\w-]+)+)/(?:browse|jira/[\w/-]*?)/([A-Z][A-Z0-9]{1,9})-\d{1,7}\b")
 _SENTRY_URL = re.compile(rb"https?://[\w.-]*sentry[\w.-]*/[\w./-]*?issues/\d+")
 # Letters only before the dash, and nothing but digits after it: no part of a uuid (a0d38799-2484-…).
@@ -315,6 +317,8 @@ def _find_refs(info: dict, line: bytes):
     found += [b"s:" + m.group(0) for m in _SENTRY_URL.finditer(text)]
     for m in _JIRA_URL.finditer(text):
         base, prefix = m.group(1).decode(), m.group(2).decode()
+        if _RESERVED_HOST.search(base):
+            continue
         prefixes = info["jira"].setdefault(base, [])
         if prefix not in prefixes and len(prefixes) < 50:
             prefixes.append(prefix)

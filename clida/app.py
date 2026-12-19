@@ -944,6 +944,7 @@ class Desk:
             self.library.forget(session_id)
             self.titles.set(session_id, None)
             self.notes.forget(session_id)
+            journal.mark_deleted(session_id)
             return {"ok": True}
         if self._running(session_id):
             raise HttpError(409, tr("Diese Sitzung läuft noch. Bitte zuerst beenden.",
@@ -963,6 +964,7 @@ class Desk:
         self.titles.set(session_id, None)
         shutil.rmtree(UPLOADS / session_id, ignore_errors=True)
         self.notes.forget(session_id)
+        journal.mark_deleted(session_id)  # the start page would list it from the CLI's prompt history
         self.memory.forget(session_id, listed=lambda sid: self._info(sid) is not None)
         for term in self.terminals.all():
             if term.session_id == session_id and not term.alive:
@@ -1437,7 +1439,7 @@ class Desk:
             by_id.setdefault(info["id"], []).append(info)
         library = self.library.snapshot()
         known = self.titles.ids() | set(library["folder_of"]) | set(self.notes.session_previews())
-        return journal.gather(transcripts.prompt_history(), by_id, known), by_id
+        return journal.gather(transcripts.prompt_history(), by_id, known, journal.deleted_ids()), by_id
 
     def _journal_chat(self, sid: str, entry: dict, infos: list):
         """Title and folder of a chat on the start page: the sidebar's, or from the prompt history."""
@@ -1511,12 +1513,17 @@ class Desk:
             for chat in chats:
                 chat["answer"] = transcripts.last_answer(chat["paths"], day) if chat["paths"] else None
             lang = tr("de", "en")
+            # No tools at all: --tools "" takes only the built-in ones; MCP servers from the user's
+            # settings would still come, and an allowed one could be called from what the day says.
             argv = [self.terminals.claude, "-p", "--output-format", "json", "--no-session-persistence",
-                    "--model", SUMMARY_MODEL, "--system-prompt", journal.summary_system_prompt(lang), "--tools", ""]
+                    "--model", SUMMARY_MODEL, "--system-prompt", journal.summary_system_prompt(lang), "--tools", "",
+                    "--strict-mcp-config", "--disallowedTools", "mcp__*"]
             JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
             try:
-                done = subprocess.run(argv, input=journal.summary_input(day, chats, lang), capture_output=True, text=True,
-                                      timeout=SUMMARY_TIMEOUT, cwd=str(JOURNAL_DIR), env=child_env())
+                # UTF-8 whatever the locale, and a lone surrogate (half an emoji in a prompt) replaced.
+                done = subprocess.run(argv, input=journal.summary_input(day, chats, lang), capture_output=True,
+                                      encoding="utf-8", errors="replace", timeout=SUMMARY_TIMEOUT,
+                                      cwd=str(JOURNAL_DIR), env=child_env())
             except subprocess.TimeoutExpired:
                 raise HttpError(504, tr("Claude hat nicht rechtzeitig geantwortet.", "Claude did not answer in time."))
             except OSError as e:
