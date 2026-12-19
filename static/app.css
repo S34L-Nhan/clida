@@ -812,6 +812,20 @@ body.mr-dragging, body.mr-dragging * { user-select: none !important; -webkit-use
 .session-note > svg { width: 16px; height: 16px; flex: none; margin-top: 3px; color: var(--warn); }
 .session-note .md { flex: 1; min-width: 0; }
 .session-note .note-editor { flex: 1; margin: 2px 0; cursor: auto; }
+/* The note being written over the terminal (see editSessionNote): above it, not taking its rows. */
+.note-float {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--warn) 9%, var(--bg));
+  box-shadow: var(--shadow);
+  font-size: 13.5px;
+}
+.note-float .note-editor { margin: 2px 0; }
 
 /* Claude's working state (see renderMemory): one line, or opened below it. */
 .memory-bar {

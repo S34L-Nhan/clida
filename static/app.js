@@ -1186,7 +1186,10 @@ function buildView(tab) {
   const overlay = el('div', 'term-overlay');
   overlay.hidden = true;
   termWrap.append(termHost, overlay);
-  body.append(hist, changesPane, termWrap);
+  // The note on the session while it is written over the terminal (see editSessionNote).
+  const noteFloat = el('div', 'note-float');
+  noteFloat.hidden = true;
+  body.append(hist, changesPane, termWrap, noteFloat);
   const worktreeBar = el('div', 'worktree-bar');
   worktreeBar.hidden = true;
   const ctxBar = el('div', 'ctx-bar');
@@ -1198,7 +1201,7 @@ function buildView(tab) {
   root.append(head, worktreeBar, ctxBar, sessionNote, memoryBar, body);
   $('#views').append(root);
   Object.assign(tab, { root, title, meta, widthCtl, widthRange, histBtn, termBtn, changesBtn, refresh, attach, noteBtn,
-    moveBtn, resume, stop, worktreeBar, ctxBar, sessionNote, memoryBar, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
+    moveBtn, resume, stop, worktreeBar, ctxBar, sessionNote, noteFloat, memoryBar, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
   labelView(tab);
 }
 
@@ -2013,7 +2016,14 @@ function renderSessionNote(tab) {
 
 function editSessionNote(tab) {
   const bar = tab.sessionNote;
-  if (bar.querySelector('.note-editor')) return;
+  if (bar.querySelector('.note-editor') || tab.noteFloat.querySelector('.note-editor')) return;
+  const close = () => {
+    const floated = !tab.noteFloat.hidden;
+    tab.noteFloat.hidden = true;
+    tab.noteFloat.replaceChildren();
+    renderSessionNote(tab);
+    if (floated) tab.term?.focus();  // back to where the user was typing
+  };
   const save = async (body) => {
     try {
       const res = await change('PUT', `/api/sessions/${tabSession(tab)}/notes/session`, { body });
@@ -2022,18 +2032,26 @@ function editSessionNote(tab) {
       toast(e.message);
       return;
     }
-    renderSessionNote(tab);
+    close();
   };
+  const editor = noteEditor({
+    initial: tab.notes.session?.body || '',
+    onSave: save,
+    onCancel: close,
+    onDelete: tab.notes.session ? () => save('') : null,
+    flush: (body) => api('PUT', `/api/sessions/${tabSession(tab)}/notes/session`, { body }),
+  });
+  // Over the terminal it floats, as the working state does: a bar that grows would take rows from
+  // the terminal, and the CLI would draw its whole screen anew as it opens and again as it closes.
+  if (tab.root.classList.contains('term-shown')) {
+    tab.noteFloat.replaceChildren(editor);
+    tab.noteFloat.hidden = false;
+    return;
+  }
   bar.onclick = null;
   bar.hidden = false;
   bar.title = '';
-  bar.replaceChildren(noteEditor({
-    initial: tab.notes.session?.body || '',
-    onSave: save,
-    onCancel: () => renderSessionNote(tab),
-    onDelete: tab.notes.session ? () => save('') : null,
-    flush: (body) => api('PUT', `/api/sessions/${tabSession(tab)}/notes/session`, { body }),
-  }));
+  bar.replaceChildren(editor);
 }
 
 // A user or assistant message, with its buttons (fork from here, restore the files, add a note)
