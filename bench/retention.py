@@ -7,6 +7,7 @@ variants:
   B  CLIDA's compaction hook with the instructions for the summary, the working state switched off,
      in the wording before this benchmark (bench/legacy: it had tool output left out)
   C  all of it in that wording: the working state, the hooks, the state brought up to date before /compact
+     (as CLIDA's compact button did, which is gone)
   D  as C, with results that are only in the conversation kept with their particulars (8ab2009: bench/legacy)
   E  as D, with the working state's notes as whole statements (clida/memory.py)
   F  as E, with the hook handing the state to the summary up to the CLI's limit for a hook's output
@@ -18,8 +19,8 @@ variants:
      SessionStart hooks): CLIDA now
 In the session (bench/material): Claude has three made-up texts read by subagents, which report
 them in full; other tasks read large files in between; facts of a made-up project come up along the
-way, some changed later. Then the sources are deleted and the context compacted (as CLIDA's button
-does), and Claude recites each report and answers questions on the project.
+way, some changed later. Then the sources are deleted and the context compacted (by /compact, or
+by the CLI on its own), and Claude recites each report and answers questions on the project.
 
   python3 bench/retention.py run --out DIR [--variants A,B,C,D] [--runs 1] [--compactions 1 | --window 100000]
                                  [--model claude-haiku-5-5] [--parallel 3] [--keep]
@@ -79,6 +80,8 @@ def hook_with_limit(out: Path, limit: int) -> Path:
     return target
 TURN_LIMIT = 600      # seconds a turn may take
 COMPACT_LIMIT = 900   # seconds a compaction may take
+TAKE_UP = 20          # seconds the CLI gets to start on what was typed in
+GRACE = 15            # seconds the CLI may be quiet after /compact before the transcript shows the compaction
 WEIGHT = {"ja": 1.0, "teilweise": 0.5, "falsch": 0.0, "nein": 0.0}
 QUIZ_WEIGHT = {"richtig": 1.0, "teilweise": 0.5, "veraltet": 0.0, "falsch": 0.0, "fehlt": 0.0}
 
@@ -94,6 +97,48 @@ def setup(out: Path):
 def screen(term) -> str:
     raw = bytes(term._buf[-6000:]).decode("utf-8", "replace")
     return re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", raw)
+
+
+class Stopped(Exception):
+    """The CLI could not go on with a turn; the text says why."""
+
+
+def await_turn(desk, registry, term, text: str, limit: float, done=None):
+    """Send text into the CLI, then wait until it is done with it: idle again, after it took it up,
+    or, with done, until done() says so (checked every 2 s). Stops when it waits for an answer (a
+    permission prompt, a question) or ends. (CLIDA's compact button did the same, before it went.)"""
+    sent = time.time()
+    desk.send_prompt(term.id, text)
+    taken = False
+    deadline = time.monotonic() + TAKE_UP
+    quiet = None  # since when the CLI is idle again without done() saying so
+    checked = 0.0
+    while True:
+        time.sleep(0.5)
+        if not term.alive:
+            raise Stopped("the CLI ended")
+        if done and time.monotonic() - checked >= 2:
+            checked = time.monotonic()
+            if done():
+                return
+        entry = registry.running().get(term.pid)
+        status = registry.cli_status(entry) if entry else None
+        changed = entry and (entry.get("statusUpdatedAt") or 0) / 1000 > sent
+        if status == "waiting":
+            raise Stopped("the CLI waits for an answer")
+        if status == "busy":
+            quiet = None
+            if not taken:
+                taken = True
+                deadline = time.monotonic() + limit
+        elif status == "idle" and (taken or changed):
+            if done is None:
+                return
+            quiet = quiet or time.monotonic()
+            if time.monotonic() - quiet > GRACE and not done():
+                raise Stopped("the CLI did not compact; its message is in the terminal")
+        if time.monotonic() > deadline:
+            raise Stopped("the CLI did not finish in time" if taken else "the CLI did not take the input up")
 
 
 def ready(term, registry):
@@ -117,7 +162,7 @@ def ready(term, registry):
 
 
 def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int, log, window: int = None):
-    """One session. compactions: by /compact, as CLIDA's button sends it; with window, none of those:
+    """One session. compactions: by /compact; with window, none of those:
     the CLI compacts on its own (autoCompactWindow), and after the reports Claude gets more to read
     until it did at least once since."""
     transcripts, registry, memory = modules
@@ -167,7 +212,7 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
     def turn(kind, text):
         log(f"{name}: {kind}")
         record["prompts"].append({"kind": kind, "text": text, "at": time.time()})
-        desk._await_turn(term, text, TURN_LIMIT)
+        await_turn(desk, registry, term, text, TURN_LIMIT)
         time.sleep(1)
         save()
 
@@ -201,18 +246,19 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
         raise RuntimeError(f"no report of {key} came back")
 
     def compact():
-        if variant in ("C", "D", "E", "F"):  # first the working state, as CLIDA's button does: in each one's wording
+        if variant in ("C", "D", "E", "F"):  # first the working state, as CLIDA's button did: in each one's wording
             path = str(desk.memory.path_for(term.session_id))
             turn("update", {"C": legacy.update_prompt, "D": legacy.results_update_prompt,
-                            "E": memory.state_update_prompt, "F": memory.state_update_prompt}[variant](path))
+                            "E": legacy.whole_update_prompt, "F": legacy.whole_update_prompt}[variant](path))
         log(f"{name}: compact")
-        desk.compact(term.id, {"update_state": False})
         begun = time.time()
-        while time.time() - begun < COMPACT_LIMIT and term.compacting["phase"] not in ("done", "failed"):
-            time.sleep(1)
-        job = dict(term.compacting)
-        record["compacted"].append({"phase": job["phase"], "error": job.get("error"), "note": job.get("note"),
-                                    "seconds": round(time.time() - begun)})
+        job = {"phase": "done", "error": None}
+        try:  # done when the transcript records it: the CLI need not report a compaction as busy
+            await_turn(desk, registry, term, "/compact", COMPACT_LIMIT, done=lambda: transcripts.compacted_since(
+                transcripts.transcript_paths(term.session_id), begun))
+        except Exception as e:  # Stopped, or send_prompt found the CLI busy
+            job = {"phase": "failed", "error": str(e)}
+        record["compacted"].append({**job, "seconds": round(time.time() - begun)})
         save()
         if job["phase"] != "done":
             raise RuntimeError(f"compaction: {job}")
@@ -635,7 +681,7 @@ def main():
     p.add_argument("--variants", default="A,B,C,D")
     p.add_argument("--runs", type=int, default=1)
     p.add_argument("--first", type=int, default=1, help="number of the first run (its seed)")
-    p.add_argument("--compactions", type=int, default=1, help="by /compact, as CLIDA's button")
+    p.add_argument("--compactions", type=int, default=1, help="by /compact")
     p.add_argument("--window", type=int, help="the CLI compacts on its own instead (its autoCompactWindow)")
     p.add_argument("--model", default="claude-haiku-5-5")
     p.add_argument("--parallel", type=int, default=3)

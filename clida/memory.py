@@ -374,19 +374,3 @@ def system_prompt(path: str) -> str:
         f"- If the state belongs to another task (after /clear, say), replace it.\n"
         f"- After a compaction: read it first, then go on.\n"
         f"The user sees the file in CLIDA.")
-
-
-def state_update_prompt(path: str) -> str:
-    """What the compact button has Claude do first (Desk.compact): a summary cannot write files."""
-    return tr(
-        f"Bitte bring vor dem Kompaktieren deinen Arbeitsstand in {path} auf den neuesten Stand (Ziel, "
-        f"Entscheidungen mit Grund, Erledigt, Ergebnisse, nächste Schritte, offene Fragen). Halte unter "
-        f"Ergebnisse fest, was nur im Gespräch steht und danach fehlen würde (etwa Berichte von Subagents), mit "
-        f"den konkreten Angaben. Schreib jeden Punkt als ganze Aussage mit einem Sachverhalt, und behalte, ob "
-        f"etwas erledigt, offen oder geplant ist. Ändere sonst nichts und antworte danach nur mit "
-        f"„Arbeitsstand aktualisiert“.",
-        f"Before the compaction, please bring your working state in {path} up to date (goal, decisions and "
-        f"why, done, results, next steps, open questions). Under results, keep what is only in the "
-        f"conversation and would be missing afterwards (such as subagents' reports), with the particulars. "
-        f"Write each point as a whole statement of one matter, and keep whether something is done, open or "
-        f"planned. Change nothing else, and then answer only with \"Working state updated\".")

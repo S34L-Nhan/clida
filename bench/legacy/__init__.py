@@ -7,6 +7,9 @@ the texts below are the German ones of clida/memory.py and clida/app.py then, wo
 
 D: commit 8ab2009, which kept such results with their particulars (results_*), in terse notes still: of
 what came back wrong, most had been squeezed wrong into them. Its hook is CLIDA's now, unchanged since.
+
+E, F: what CLIDA's compact button had Claude do first from commit 76187ac on (whole_update_prompt), in
+the German of clida/memory.py, until the button went.
 """
 
 from pathlib import Path
@@ -55,4 +58,10 @@ def results_system_prompt(path: str) -> str:
 def results_update_prompt(path: str) -> str:
     return (
         'Bitte bring vor dem Kompaktieren deinen Arbeitsstand in {path} auf den neuesten Stand (Ziel, Entscheidungen mit Grund, Erledigt, Ergebnisse, nächste Schritte, offene Fragen). Halte unter Ergebnisse fest, was nur im Gespräch steht und danach fehlen würde (etwa Berichte von Subagents), mit den konkreten Angaben. Ändere sonst nichts und antworte danach nur mit „Arbeitsstand aktualisiert“.'
+    ).replace("{path}", path)
+
+
+def whole_update_prompt(path: str) -> str:
+    return (
+        'Bitte bring vor dem Kompaktieren deinen Arbeitsstand in {path} auf den neuesten Stand (Ziel, Entscheidungen mit Grund, Erledigt, Ergebnisse, nächste Schritte, offene Fragen). Halte unter Ergebnisse fest, was nur im Gespräch steht und danach fehlen würde (etwa Berichte von Subagents), mit den konkreten Angaben. Schreib jeden Punkt als ganze Aussage mit einem Sachverhalt, und behalte, ob etwas erledigt, offen oder geplant ist. Ändere sonst nichts und antworte danach nur mit „Arbeitsstand aktualisiert“.'
     ).replace("{path}", path)

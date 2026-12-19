@@ -34,7 +34,7 @@ neither the summary nor Claude's state needs to have judged them worth keeping: 
 had left two of three out as not part of the project (bench/results-2026-12-18.md).
 
 It can be the Stop hook too (not registered by CLIDA: see memory.py): a summary can only hand over a state Claude wrote, and before a compaction
-of the CLI's own nothing asks for it (CLIDA's compact button does, first). Unasked, Claude wrote it in
+of the CLI's own nothing asks for it. Unasked, Claude wrote it in
 about half the runs of bench/retention.py (Haiku), Sonnet in one of two. So at the end of a turn, once
 the context is half and again four fifths of the way to where the CLI compacts on its own (REMIND_AT),
 it asks once for the state to be brought up to date: decision "block", which has Claude go on with the
@@ -495,7 +495,8 @@ def _context(transcript) -> int:
 
 def _auto_window(model) -> int:
     """The window the CLI compacts at on its own for model, left on auto, from its cache of the server's
-    config (as transcripts.auto_windows finds it); 0 if it does not tell."""
+    config in ~/.claude.json (not documented: a "windows" table of Claude models to token counts, found
+    by its shape); 0 if it does not tell."""
     home = os.environ.get("CLAUDE_CONFIG_DIR")
     path = os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
     try:

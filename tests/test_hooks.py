@@ -115,10 +115,8 @@ class WhatToKeep(unittest.TestCase):
                     keep = memory.precompact.TEXTS[lang]["keep"]
                     self.assertIn(words[0], keep)
                     self.assertIn(words[1], keep)
-                    for text in (memory.system_prompt("/s.md"), memory.state_update_prompt("/s.md")):
-                        for word in words[1:]:
-                            self.assertIn(word, text)
-                    self.assertIn("/s.md", memory.state_update_prompt("/s.md"))
+                    for word in words[1:]:
+                        self.assertIn(word, memory.system_prompt("/s.md"))
                 finally:
                     settings._language = original
 

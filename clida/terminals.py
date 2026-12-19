@@ -123,7 +123,6 @@ class Terminal:
         self.session_id = session_id  # follows /clear and /resume inside the CLI
         self.uploads = uploads        # the folder the CLI gets as a working directory, for dropped files
         self.argv = argv              # what the CLI was started with
-        self.compacting = None        # the compaction CLIDA runs in it (see Desk.compact), or its outcome
         self.draft = 0                # characters the user may have left in the CLI's input (see typed)
         self.stashed = False          # whether they put a draft aside, which the CLI puts back after a prompt
         # Keys from the window, and text CLIDA sends (Desk.send_prompt), one at a time: a key between
@@ -217,7 +216,7 @@ class Terminal:
     def typed(self, data: bytes, waiting: bool = False):
         """Write keys from the user's window, noting first whether they may leave a draft in the CLI's
         input or one put aside (chat:stash, Ctrl+S; the CLI puts it back after the next prompt): text
-        CLIDA sends on its own (a compaction, review comments) would be added to it, and go with it
+        CLIDA sends on its own (review comments) would be added to it, and go with it
         (see Desk.send_prompt). Where the keys do not tell (Ctrl+U, a picker), it counts as a draft;
         Enter ends one. While the CLI waits for an answer (a permission prompt), keys answer that."""
         with self.input_lock:

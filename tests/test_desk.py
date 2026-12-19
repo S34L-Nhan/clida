@@ -27,7 +27,7 @@ class FakeTerm:
         args, settings = desk.memory.cli_args(session_id, time.time(), state=state)
         self.argv = ["--resume", session_id, *args, "--settings", json.dumps(settings)]
         self.started = time.time() - 1000
-        self.cwd, self.exit_code, self.exited_at, self.compacting, self.watched = "/tmp", None, None, None, False
+        self.cwd, self.exit_code, self.exited_at, self.watched = "/tmp", None, None, False
         desk.terminals._by_id[self.id] = self
 
     alive = True
@@ -79,59 +79,6 @@ class Status(unittest.TestCase):
 
     def tearDown(self):
         (CLAUDE_HOME / "sessions" / f"{os.getpid()}.json").unlink(missing_ok=True)
-
-
-class Compact(unittest.TestCase):
-    def setUp(self):
-        S.reset()
-        self.desk = Desk("claude")
-        self.k = S.sid()
-        S.write(self.k, [S.snapshot(self.k), S.user(S.sid(), "hi")])
-        self.term = FakeTerm(self.desk, self.k)
-        self.term.compacting = {"id": 1, "phase": "state", "error": None, "at": time.time()}
-        self.sent = []
-
-    def await_turn(self, compacts_meanwhile):
-        def fake(term, text, limit, done=None):
-            self.sent.append(text)
-            if compacts_meanwhile and not text.startswith("/compact"):
-                S.write(self.k, [S.boundary("auto", 330_000, 20_000)], append=True)
-        return fake
-
-    def test_no_second_compaction(self):
-        self.desk._await_turn = self.await_turn(compacts_meanwhile=True)
-        self.desk._compact_run(self.term, "", True)
-        self.assertEqual(len(self.sent), 1, self.sent)
-        self.assertEqual((self.term.compacting["phase"], self.term.compacting.get("note")), ("done", "auto"))
-
-    def test_otherwise_compacts(self):
-        self.desk._await_turn = self.await_turn(compacts_meanwhile=False)
-        self.desk._compact_run(self.term, "API", True)
-        self.assertEqual(self.sent[-1], "/compact API")
-        self.assertEqual(self.term.compacting["phase"], "done")
-
-
-class Meter(unittest.TestCase):
-    def setUp(self):
-        S.reset()
-        self.desk = Desk("claude")
-
-    def test_where_the_cli_compacts_on_its_own(self):
-        chat = S.sid()
-        S.write(chat, [S.user(S.sid(), "hi", at=S.ts(300)), S.assistant(S.sid(), "a", at=S.ts(300), context=317_572),
-                       S.boundary("auto", 320_830, 15_000, at=S.ts(200)),
-                       S.assistant(S.sid(), "b", at=S.ts(100), context=40_000)])
-        self.desk.index.scan()
-        ctx = self.desk.index.usage()["chats"][chat]["context"]
-        self.assertEqual((ctx["tokens"], ctx["early"], ctx["auto_pre"]), (40_000, 0.8, 320_830))
-        self.assertAlmostEqual(self.desk.index.get(chat)["compacted_at"], time.time() - 200, delta=5)
-
-    def test_another_model_tells_nothing(self):
-        chat = S.sid()
-        S.write(chat, [S.user(S.sid(), "hi"), S.assistant(S.sid(), "a", model="claude-haiku-5-5", context=300_000),
-                       S.boundary("auto", 300_000, 15_000), S.assistant(S.sid(), "b", context=40_000)])
-        self.desk.index.scan()
-        self.assertIsNone(self.desk.index.usage()["chats"][chat]["context"]["auto_pre"])
 
 
 class Window(unittest.TestCase):

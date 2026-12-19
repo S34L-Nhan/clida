@@ -67,20 +67,7 @@ _KEY = re.compile(rb"(?<![A-Za-z0-9])([A-Za-z]{2,10})-(\d{1,7})(?![\w-])")
 _NOT_SAID = (b'"isMeta":true', b'"isCompactSummary":true', b'"isSidechain":true')  # skill texts, summaries
 REFS_MAX = 300  # different references kept per transcript
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
-CONTEXT_KEYS = USAGE_KEYS[:3]  # what a request sends: the context at that point
 _COMPACTED = b'"subtype":"compact_boundary"'
-# The window the CLI compacts at on its own, left on auto, comes with its config from the server: it
-# keeps it in ~/.claude.json, in a part that is not documented (see auto_windows). Without it, the
-# model's window is estimated: one that ever had more than the smaller in context has the larger
-# (a [1m] model, or a plan that gives it); otherwise the smaller one is assumed.
-WINDOWS = (200_000, 1_000_000)
-# Where the CLI may compact on its own, as a share of its window: not only near the end of it. It
-# compacted this chat's predecessor at 80 % (317,572 of 400,000 tokens, after a pause; 2.1.352), and
-# its config knows a threshold in percent (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE). A chat's own last
-# automatic compaction, if earlier, says more (see "auto_pre").
-EARLY = 0.8
-CLI_CONFIG = (CLAUDE_HOME / ".claude.json") if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
-_AUTO_WINDOWS = {"mtime": None, "windows": {}}  # what auto_windows() read last
 
 TOOL_TEXT_LIMIT = 4000
 SUMMARY_TEXT_LIMIT = 60_000  # characters of a compaction's summary the history shows
@@ -216,27 +203,7 @@ class Index:
             # its first figure may count again here; capped at the chat's cost, it cannot grow past it.
             cost_today = sum(min(sum(info["cost_days"].get(today, 0) for info in infos), usage_of(infos)["cost"])
                              for infos in by_id.values())
-            peaks = {}
-            for info in self._files.values():
-                for model, peak in info["peaks"].items():
-                    peaks[model] = max(peaks.get(model, 0), peak)
-        autos = auto_windows()
-        chats = {}
-        for sid, infos in by_id.items():
-            chats[sid] = usage_of(infos)
-            newest = max(infos, key=lambda info: info["mtime"])
-            context = newest["context"]  # the newest transcript's
-            if context:
-                auto = auto_window(context["model"], autos)
-                model_window = context_window(context["model"], peaks)
-                # limit: the model's window as estimated, for a model the CLI's table does not know. The
-                # CLI compacts at a fixed window only up to it (checked with claude-haiku-4-5: 500k is 200k).
-                # early, auto_pre: from where it may compact on its own (see EARLY).
-                last = newest.get("auto_pre") or {}
-                chats[sid]["context"] = {**context, "window": auto or model_window, "estimated": auto is None,
-                                         "limit": None if auto else model_window, "early": EARLY,
-                                         "auto_pre": last.get("tokens") if last.get("model") == context["model"] else None}
-        return {"chats": chats, "today": round(cost_today, 4)}
+        return {"chats": {sid: usage_of(infos) for sid, infos in by_id.items()}, "today": round(cost_today, 4)}
 
     def paths(self, session_id: str) -> list:
         """Every transcript of this session; resuming from another folder can leave a second one."""
@@ -298,14 +265,7 @@ class Index:
             elif kind == "last-prompt":
                 info["last_prompt"] = (_str(entry.get("lastPrompt")) or "")[:300] or info["last_prompt"]
             elif kind == "system" and entry.get("subtype") == "compact_boundary":
-                # Compacted: the context is the summary now, until the next answer says more.
-                meta = entry.get("compactMetadata") or {}
                 info["compacted_at"] = _epoch_of(entry.get("timestamp")) or info.get("compacted_at")
-                post, pre = meta.get("postTokens"), meta.get("preTokens")
-                if meta.get("trigger") == "auto" and isinstance(pre, int) and isinstance(info.get("context"), dict):
-                    info["auto_pre"] = {"tokens": pre, "model": info["context"]["model"]}
-                if isinstance(post, int) and isinstance(info.get("context"), dict):
-                    info["context"] = {**info["context"], "tokens": post}
             elif kind == "relocated":
                 # The CLI went into a worktree (EnterWorktree) or back, and moved the transcript to that
                 # folder's project: the chat works there now, and resuming there goes on with it.
@@ -491,12 +451,9 @@ def prompt_history() -> dict:
 def _empty_usage() -> dict:
     # tokens: summed over the API messages of the chat; cost: the CLI's own figure (cost-state),
     # also split by local day. cost_last, last_msg and last_day carry over between incremental reads.
-    # context: the tokens in context after the last answer, and its model; peaks: the most each model
-    # ever had in context (see WINDOWS).
-    # auto_pre: the tokens and model at the last compaction the CLI did on its own.
+    # compacted_at: when the chat was last compacted (see Desk._handover).
     return {"tokens": dict.fromkeys(USAGE_KEYS, 0), "cost": 0.0, "cost_days": {},
-            "cost_last": 0.0, "last_msg": None, "last_day": None, "context": None, "peaks": {}, "auto_pre": None,
-            "compacted_at": None}
+            "cost_last": 0.0, "last_msg": None, "last_day": None, "compacted_at": None}
 
 
 def _local_day(timestamp) -> str:
@@ -520,11 +477,6 @@ def _count_usage(info: dict, entry: dict):
             value = usage.get(key)
             if isinstance(value, int):
                 info["tokens"][key] += value
-        context = sum(v for v in (usage.get(key) for key in CONTEXT_KEYS) if isinstance(v, int))
-        model = _str(message.get("model"))
-        if context and model and model != "<synthetic>":  # <synthetic>: an error the CLI wrote itself
-            info["context"] = {"tokens": context, "model": model}
-            info["peaks"][model] = max(info["peaks"].get(model, 0), context)
         return
     # cost-state: the chat's running total, written now and then. A resumed chat carries it on
     # (checked with claude --resume: same total, same startTime), so only the growth counts.
@@ -537,43 +489,6 @@ def _count_usage(info: dict, entry: dict):
         info["cost"] += delta
         day = info["last_day"] or "?"
         info["cost_days"][day] = info["cost_days"].get(day, 0) + delta
-
-
-def auto_windows() -> dict:
-    """model -> the window the CLI compacts at on its own when left on auto, as far as its cache of
-    the server's config in ~/.claude.json tells; {} if it does not. Not documented: found by its
-    shape, a "windows" table of Claude models to token counts, so that a new name still finds it
-    and a new shape falls back to the estimate instead of a wrong figure."""
-    try:
-        mtime = CLI_CONFIG.stat().st_mtime
-    except OSError:
-        return {}
-    if _AUTO_WINDOWS["mtime"] == mtime:
-        return _AUTO_WINDOWS["windows"]
-    try:
-        data = json.loads(CLI_CONFIG.read_text())
-    except (OSError, ValueError):
-        return {}
-    candidates = [data.get("autoCompactWindowsCache")] if isinstance(data, dict) else []
-    for features in (data.get("cachedGrowthBookFeatures"), data.get("cachedFeatureFlags")) if isinstance(data, dict) else ():
-        if isinstance(features, dict):
-            candidates += [flag.get("windows") for flag in features.values() if isinstance(flag, dict)]
-    windows = next((table for table in candidates if isinstance(table, dict) and table and all(
-        isinstance(model, str) and model.startswith("claude-") and isinstance(size, int) and size >= 100_000
-        for model, size in table.items())), {})
-    _AUTO_WINDOWS.update(mtime=mtime, windows=windows)
-    return windows
-
-
-def auto_window(model: str, windows: dict):
-    """The auto-compact window of model from auto_windows(), also for a dated name; None if unknown."""
-    return windows.get(model) or windows.get(re.sub(r"-\d{8}$", "", model or ""))
-
-
-def context_window(model: str, peaks: dict) -> int:
-    """The context window of model, as far as the transcripts tell (see WINDOWS)."""
-    peak = peaks.get(model, 0)
-    return next((size for size in WINDOWS if peak <= size), WINDOWS[-1])
 
 
 def transcript_paths(session_id: str) -> list:

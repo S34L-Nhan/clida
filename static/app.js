@@ -94,7 +94,6 @@ const state = {
   bySession: new Map(),   // session id -> running terminal row
   external: new Map(),    // session id -> CLI running outside CLIDA
   lastStatus: new Map(),  // terminal id -> previous status, to notice "finished"
-  compactions: new Set(),  // "terminal id:job id" of the compactions whose end was announced
   attention: new Set(),   // terminal ids that finished or need input while unseen
   hits: { query: '', map: new Map() },  // chats whose messages match the search (see searchMessages)
   hitsSeq: 0,
@@ -270,7 +269,6 @@ function applyStatus(data) {
       }
     }
     state.lastStatus.set(row.id, row.status);
-    announceCompaction(row);
   }
   return finished;
 }
@@ -1164,17 +1162,6 @@ function buildView(tab) {
     state.attachTarget = tab;
     $('#attach-input').click();
   };
-  // How full the context is, as a meter; a click compacts it (see compactTab).
-  const ctxBtn = el('button', 'ctx-btn');
-  const ctxFill = el('span', 'ctx-fill');
-  const ctxTick = el('span', 'ctx-tick');  // from here the CLI may compact on its own (see paintContext)
-  ctxTick.hidden = true;
-  const ctxMeter = el('span', 'ctx-meter');
-  ctxMeter.append(ctxFill, ctxTick);
-  const ctxLabel = el('span', 'ctx-label');
-  ctxBtn.append(ctxMeter, ctxLabel);
-  ctxBtn.hidden = true;
-  ctxBtn.onclick = () => compactTab(tab);
   const noteBtn = el('button', 'icon-btn');
   noteBtn.append(icon('note'));
   noteBtn.onclick = () => editSessionNote(tab);
@@ -1185,7 +1172,7 @@ function buildView(tab) {
   const moveBtn = el('button', 'icon-btn');
   moveBtn.append(icon('branch'));
   moveBtn.onclick = () => openMoveDialog(tab);
-  actions.append(refresh, ctxBtn, noteBtn, attach, moveBtn, resume, stop);
+  actions.append(refresh, noteBtn, attach, moveBtn, resume, stop);
   head.append(titleBox, widthCtl, seg, actions);
 
   const body = el('div', 'view-body');
@@ -1212,7 +1199,7 @@ function buildView(tab) {
   root.append(head, worktreeBar, ctxBar, sessionNote, memoryBar, body);
   $('#views').append(root);
   Object.assign(tab, { root, title, meta, widthCtl, widthRange, histBtn, termBtn, changesBtn, refresh, attach, noteBtn,
-    moveBtn, resume, stop, ctxBtn, ctxFill, ctxTick, ctxLabel, worktreeBar, ctxBar, sessionNote, memoryBar, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
+    moveBtn, resume, stop, worktreeBar, ctxBar, sessionNote, memoryBar, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
   labelView(tab);
 }
 
@@ -1494,7 +1481,6 @@ function paintView(tab) {
   tab.attach.hidden = !(showTerm && live);
   // Running in a repository without a worktree of its own: it can still get one.
   tab.moveBtn.hidden = !(live && tab.changesCounts?.git && !tab.changesCounts.worktree);
-  paintContext(tab, usage?.context, live ? row : null);
   tab.widthCtl.hidden = showTerm || showChanges;
   tab.hist.hidden = showTerm || showChanges;
   tab.changesPane.hidden = !showChanges;
@@ -1877,89 +1863,6 @@ function renderHistory(tab, { keepPlace = false } = {}) {
   focused?.focus({ preventScroll: true });
   restorePlace(tab, place, keepPlace);
   tab.shownSignature = historySignature(tab);
-}
-
-// ---- context and compaction ---------------------------------------------------------------
-// The header shows how full the chat's context is (from its transcript: what the last answer had
-// in context, against the window the CLI compacts at on its own; see transcripts.WINDOWS). A click
-// compacts it at a moment the user picks, rather than the CLI on its own in the middle of a step:
-// the server has Claude bring its working state up to date first, then sends /compact.
-
-const compactRunning = (job) => !!job && (job.phase === 'state' || job.phase === 'compact');
-
-function paintContext(tab, ctx, row) {
-  const btn = tab.ctxBtn;
-  const job = row?.compacting;
-  const running = compactRunning(job);
-  btn.hidden = !ctx && !running;
-  if (btn.hidden) return;
-  // The window the CLI compacts at on its own: the one CLIDA started it with, though not past the
-  // model's own (ctx.limit, known for a model the CLI's table does not have), or else the CLI's own
-  // for the model (ctx.window; see transcripts.auto_windows), or an estimate of the model's.
-  const window = ctx && (row?.window ? Math.min(row.window, ctx.limit || Infinity) : ctx.window);
-  const pct = ctx ? Math.min(100, Math.round((ctx.tokens / window) * 100)) : 0;
-  // The CLI compacts on its own well before the end of its window (ctx.early of it, or where it did
-  // last time in this chat, if earlier; see transcripts.EARLY): the mark, and the colors count to it.
-  const early = ctx ? Math.min(window * (ctx.early || 1), ctx.auto_pre || Infinity) : 0;
-  const near = ctx ? ctx.tokens / early : 0;
-  btn.dataset.level = running ? 'busy' : near >= 0.9 ? 'high' : near >= 0.7 ? 'mid' : 'low';
-  btn.disabled = !row || running;
-  tab.ctxFill.style.width = `${pct}%`;
-  tab.ctxTick.hidden = !ctx || early >= window;
-  tab.ctxTick.style.left = `${Math.round((early / window) * 100)}%`;
-  tab.ctxLabel.textContent = running ? t(`compact.phase.${job.phase}`) : t('context.percent', { pct });
-  const kind = row?.window ? 'figuresSet' : ctx?.estimated ? 'figures' : 'figuresAuto';
-  const figures = ctx ? t(`context.${kind}`, { tokens: count(ctx.tokens), window: count(window), pct, model: ctx.model }) : '';
-  const soon = ctx && early < window ? ` ${t('context.early', { early: count(early), pct: Math.round((early / window) * 100) })}` : '';
-  btn.title = running ? t(`compact.phase.${job.phase}`) : `${figures}${soon} ${t(row ? 'context.click' : 'context.notRunning')}`;
-}
-
-async function compactTab(tab) {
-  const row = state.bySession.get(tabSession(tab));
-  if (!row || compactRunning(row.compacting)) return;
-  const focus = el('input', 'ask-input');
-  focus.type = 'text';
-  focus.maxLength = 500;
-  focus.placeholder = t('compact.focus');
-  focus.onkeydown = (ev) => {
-    ev.stopPropagation();
-    if (ev.key === 'Enter') {
-      ev.preventDefault();
-      answer(true);
-    }
-  };
-  const update = el('input');
-  update.type = 'checkbox';
-  update.checked = true;
-  const updateLabel = el('label', 'check-row');
-  updateLabel.append(update, el('span', '', t('compact.updateState')));
-  const asked = ask({ title: t('compact.title'), text: [t('compact.text'), focus, ...(row.memory ? [updateLabel] : [])],
-    yes: t('compact.yes') });
-  focus.focus();
-  if (!await asked) return;
-  try {
-    const res = await api('POST', `/api/terminals/${row.id}/compact`, { focus: focus.value, update_state: update.checked });
-    row.compacting = res.compacting;
-    paintView(tab);
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
-// Once per compaction: how it ended. Not one that ended before this window came (a reload).
-function announceCompaction(row) {
-  const job = row.compacting;
-  if (!job || compactRunning(job)) return;
-  const key = `${row.id}:${job.id}`;
-  if (state.compactions.has(key)) return;
-  state.compactions.add(key);
-  if (Date.now() / 1000 - job.at > 60) return;
-  toast(job.phase !== 'done' ? t('compact.failed', { error: job.error }) : job.note === 'auto' ? t('compact.doneAuto') : t('compact.done'));
-  const tab = state.tabs.find((each) => each.id === row.id || tabSession(each) === row.session_id);
-  if (tab && job.phase === 'done') {
-    loadMemory(tab);
-    if (tab.loaded) loadHistory(tab, { quiet: true });
-  }
 }
 
 // ---- working state ------------------------------------------------------------------------
