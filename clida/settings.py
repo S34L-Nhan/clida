@@ -2,7 +2,7 @@
 
 SCHEMA holds every setting with its allowed values and default. A new setting is one entry here,
 one in SETTINGS in static/app.js (control and effect) and its texts in static/i18n.js; a new
-feature is one entry in FEATURES (see README, "Adding a feature"). A setting has a list of
+feature is one entry in FEATURES (see docs/development.md, "Adding a feature"). A setting has a list of
 choices, or is free text of at most "text" characters (None: not set, so its default applies).
 
 What else the file holds stays in it: settings of another version of CLIDA (`clida main` and
@@ -23,7 +23,7 @@ TEXT_MAX = 4000  # characters of the summary's instructions; precompact.py check
 # (FEATURE_ROUTES), work it does on its own asks effective(), and the window hides the feature's
 # controls (class f-<name>, see app.css). Off by default is what does something on its own, without
 # a click, that costs money, sends data out or changes the CLI, and a new feature, marked
-# experimental, until it has proved itself; the working state is on, the one exception (README).
+# experimental, until it has proved itself; the working state is on, the one exception (docs/settings.md).
 # requires: a feature that does nothing without another is off in effect while that one is off.
 FEATURES = {
     # The start page's calendar, month and day (journal.py), and Claude's summary of a day on a click.
