@@ -1110,22 +1110,22 @@ button.day-chat-title:hover { color: var(--accent); text-decoration: underline; 
   vertical-align: 1px;
 }
 
-/* Features switched off in the settings: their names in data-off on <html> (FEATURES in app.js).
-   What would load data on its own is stopped in app.js too; this takes away what can be clicked. */
-[data-off~="startPage"] .home-grid,
+/* Features switched off in the settings: their names in data-off on <html> (paintFeatures in
+   app.js; theme.js puts the last one there before the page paints). Each feature's controls carry
+   the class f-<name>; what would load data on its own is stopped in app.js too. */
+[data-off~="startPage"] .f-startPage,
 [data-off~="standupSummary"] .f-standupSummary,
-[data-off~="sortChats"] #sort-chats,
-[data-off~="gitlab"] .f-gitlab,
-[data-off~="worktrees"] .f-worktrees,
-[data-off~="commitPush"] .commit-box,
-[data-off~="commitPush"] .pick,
-[data-off~="commitPush"] .pick-slot,
+[data-off~="sortChats"] .f-sortChats,
+[data-off~="answerHelpers"] .f-answerHelpers,
 [data-off~="fork"] .f-fork,
 [data-off~="restoreFiles"] .f-restoreFiles,
-[data-off~="answerHelpers"] .answer-form,
-[data-off~="answerHelpers"] .codeblock-tools,
-[data-off~="answerHelpers"] .sql-result,
+[data-off~="gitlab"] .f-gitlab,
+[data-off~="worktrees"] .f-worktrees,
+[data-off~="commitPush"] .f-commitPush,
 [data-off~="connectors"] .f-connectors { display: none !important; }
+/* Connectors switched off: only revoking stays, and the tab says so. */
+.conn-off-hint { display: none; }
+[data-off~="connectors"] .conn-off-hint { display: block; }
 
 /* ---- keyboard shortcuts (settings) ------------------------------------------------------ */
 

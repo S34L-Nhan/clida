@@ -231,7 +231,10 @@ async function api(method, path, body, { timeout = 0, signal = null } = {}) {
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
-    const err = new Error(staleServer(res.status, data) ? t('restartNeeded') : data?.error || `HTTP ${res.status}`);
+    const off = data?.code === 'feature_off';
+    if (off) reloadSettings();  // the window thought it on: its switches are stale
+    const err = new Error(staleServer(res.status, data) ? t('restartNeeded')
+      : off && data.feature ? t('feat.refused', { name: t(`feat.${data.feature}`) }) : data?.error || `HTTP ${res.status}`);
     err.status = res.status;
     err.code = data?.code;
     throw err;
@@ -255,6 +258,9 @@ function applyStatus(data) {
     state.boot ||= data.boot;
     if (data.boot !== state.boot) reloadSafely();
   }
+  // Settings changed in another window, or not loaded yet (a failed load tries again after 20 s).
+  if (data.settings != null && data.settings !== state.settingsRevision && state.claimed
+      && Date.now() - (state.settingsTried || 0) > (state.settingsRevision == null ? 20000 : 0)) reloadSettings();
   state.terminals = new Map(data.terminals.map((row) => [row.id, row]));
   state.bySession = new Map(data.terminals.filter((row) => row.status !== 'exited').map((row) => [row.session_id, row]));
   state.external = new Map(data.external.map((e) => [e.session_id, e]));
@@ -1606,7 +1612,7 @@ function askNotifyPermission() {
     Notification.requestPermission().catch(() => {}).finally(() => {
       state.notifyAsking = false;
       // Its hint says whether they are allowed now; the focus stays on the setting.
-      if ($('#settings-dialog').open) renderSettings(document.activeElement?.id?.replace(/^setting-/, '') || null);
+      if ($('#settings-dialog').open) renderSettings();  // keeps the focus where it is
       askNotifyPermission();  // dismissed: still "default"
     });
   };
@@ -2880,8 +2886,8 @@ const committable = (file) => !!file.repo && ['staged', 'unstaged', 'partly', 'u
 const commitDraftKey = (tab) => `commitMessage.${tabSession(tab)}`;
 
 function pickBox(tab, file) {
-  if (!committable(file)) return el('span', 'pick-slot');
-  const box = el('input', 'pick');
+  if (!committable(file)) return el('span', 'pick-slot f-commitPush');
+  const box = el('input', 'pick f-commitPush');
   box.type = 'checkbox';
   box.title = t('commit.pick');
   box.onclick = (ev) => ev.stopPropagation();  // ticks it, without jumping to the diff
@@ -2898,7 +2904,7 @@ function pickBox(tab, file) {
 
 // Ticks the files of the repository that the search shows, or unticks them.
 function groupPick(tab, files) {
-  const box = el('input', 'pick');
+  const box = el('input', 'pick f-commitPush');
   box.type = 'checkbox';
   box.title = t('commit.pickAll');
   box.onchange = () => {
@@ -2925,7 +2931,7 @@ function syncPicks(tab) {
 // Made once per tab and moved into each redraw of the view, so a message being written stays.
 function commitBox(tab) {
   if (tab.commitBox) return tab.commitBox;
-  const box = el('div', 'commit-box');
+  const box = el('div', 'commit-box f-commitPush');
   const area = el('textarea');
   area.rows = 3;
   area.value = store.get(commitDraftKey(tab), '');
@@ -4067,7 +4073,7 @@ function chosenBranch(choice, error) {
 
 function loadNewBranches() {
   const choice = branchChoice('new');
-  choice.box.hidden = !$('#new-worktree').checked;
+  choice.box.hidden = !$('#new-worktree').checked || !feature('worktrees');
   if (!choice.box.hidden) loadBranches(choice, $('#new-cwd').value.trim());
 }
 
@@ -4087,7 +4093,7 @@ async function submitNewChat(ev) {
     const started = await api('POST', '/api/terminals', { cwd, title, folder, worktree, ...chosen });
     // The folder asked for, not the worktree's: the next chat starts from the repository again.
     store.set('lastCwd', worktree ? cwd : started.cwd);
-    store.set('newWorktree', worktree);
+    if (feature('worktrees')) store.set('newWorktree', worktree);  // kept for when they are on again
     if (worktree) store.set('newWorktreeMode', choice.existing.checked ? 'existing' : 'new');
     if (worktree && !started.worktree) toast(t('worktree.notMade'));  // a server older than this page
     $('#new-dialog').close();
@@ -4155,49 +4161,68 @@ const SETTINGS = [
   },
 ];
 
-// Features, switched on and off in the settings' features tab (FEATURES in clida/settings.py; the
-// server refuses their routes while they are off). Off puts the name into data-off on <html>, and
-// app.css hides what belongs to it; what would load data on its own asks feature() first. Off by
-// default is what works without a click and costs money, sends data out or changes the CLI, and a
-// new feature, marked experimental, until it has proved itself. Until the server answers, these.
-const features = {
-  startPage: 'on', standupSummary: 'on', sortChats: 'on', autoSort: 'off', workingState: 'on', keepChats: 'on',
-  answerHelpers: 'on', fork: 'on', restoreFiles: 'off', refChips: 'on', gitlab: 'on', worktrees: 'on',
-  commitPush: 'on', connectors: 'on',
-};
-const EXPERIMENTAL = new Set(['restoreFiles']);
-const feature = (name) => features[name] === 'on';
+// Features, switched on and off in the settings' features tab. Which there are, their defaults,
+// groups, what each requires and which are experimental is the server's table (FEATURES in
+// clida/settings.py, sent with GET /api/settings); the server also refuses a feature's routes while
+// it is off. Off puts the name into data-off on <html> (theme.js puts the last one there before the
+// page paints, see paintFeatures), and app.css hides the elements of class f-<name>; what would load
+// data on its own asks feature() first.
+let featureTable = [];  // as the server sent it
+const features = {};  // name -> 'on' | 'off', as stored
+const lastOff = new Set((document.documentElement.dataset.off || '').split(' ').filter(Boolean));
+// Works: switched on, and so is what it requires. Until the server answered, as last time.
+function feature(name) {
+  if (!(name in features)) return !lastOff.has(name);
+  const requires = featureTable.find((f) => f.key === name)?.requires;
+  return features[name] === 'on' && (!requires || feature(requires));
+}
 
-const FEATURES = [
-  { section: 'feat.overview', keys: ['startPage', 'standupSummary'] },
-  { section: 'feat.folders', keys: ['sortChats', 'autoSort'] },
-  { section: 'feat.chats', keys: ['workingState', 'keepChats', 'answerHelpers', 'fork', 'restoreFiles'] },
-  { section: 'feat.git', keys: ['refChips', 'gitlab', 'worktrees', 'commitPush', 'connectors'] },
-].map(({ section, keys }) => ({
-  section,
-  items: keys.map((key) => ({
-    key, label: `feat.${key}`, hint: `feat.${key}Hint`, experimental: EXPERIMENTAL.has(key),
-    // Sorting on its own is the wand's work, done by itself: without the wand it has nothing to do.
-    disabled: key === 'autoSort' ? () => !feature('sortChats') : null,
-    choices: () => [['on', t('feat.on')], ['off', t('feat.off')]],
-    value: () => features[key], apply: (value) => applyFeature(key, value),
-  })),
-}));
+// The same items as long as the table is the same: they carry a save on its way (pending, latest).
+let featureGroupsOf = { table: null, groups: [] };
+function featureGroups() {
+  if (featureGroupsOf.table === featureTable) return featureGroupsOf.groups;
+  const groups = [];
+  for (const f of featureTable) {
+    let group = groups.find((g) => g.id === f.group);
+    if (!group) groups.push(group = { id: f.group, section: `feat.${f.group}`, items: [] });
+    group.items.push({
+      key: f.key, label: `feat.${f.key}`, hint: `feat.${f.key}Hint`, experimental: f.experimental,
+      // A feature that does nothing without another says so while that one is off; it can still be set.
+      note: f.requires ? () => (feature(f.requires) ? null : t('feat.needs', { name: t(`feat.${f.requires}`) })) : null,
+      // Without the archive a chat the CLI cleans up is gone for good: asked first.
+      confirm: f.key === 'keepChats' ? (value) => value === 'off' && {
+        title: t('feat.keepChatsOffTitle'), text: t('feat.keepChatsOffText'), yes: t('feat.switchOff'), danger: true } : null,
+      choices: () => [['on', t('feat.on')], ['off', t('feat.off')]],
+      value: () => features[f.key], apply: (value) => applyFeature(f.key, value),
+    });
+  }
+  featureGroupsOf = { table: featureTable, groups };
+  return groups;
+}
+
+const settingItems = () => [...SETTINGS, ...featureGroups()].flatMap((group) => group.items);
+
+// data-off on <html>: the features that do not work now, also those of a switched-off one they
+// require; kept for theme.js, which puts it there at the next start before the page paints.
+function paintFeatures() {
+  const off = featureTable.map((f) => f.key).filter((name) => !feature(name)).join(' ');
+  document.documentElement.dataset.off = off;
+  store.set('featuresOff', off);
+}
 
 function applyFeature(key, value) {
   const was = features[key];
   features[key] = value;
-  document.documentElement.dataset.off = Object.keys(features).filter((name) => !feature(name)).join(' ');
-  if (was === value) return;
+  paintFeatures();
+  if (was === undefined || was === value) return;  // the first load: nothing is drawn from it yet
   // What is drawn from data loaded only while on: the chats' bars, the start page, the hint to keep chats.
   for (const tab of state.tabs) renderContextBar(tab);
-  if (key === 'startPage' && value === 'on' && homeShown()) loadJournal();
+  if (key === 'startPage' && feature('startPage') && homeShown()) loadJournal();
   if (key === 'keepChats') {
     if (value === 'on') checkRetention();
     else $('#retention').hidden = true;
   }
 }
-applyFeature('startPage', features.startPage);  // data-off for the defaults, before the server answers
 
 // Why notifications cannot show, if they cannot: the setting alone does not make them appear.
 function notifyNote() {
@@ -4253,17 +4278,40 @@ function terminalTheme() {
   return theme;
 }
 
-// Take over what the server has stored. Until it answers, the window uses what it remembers.
+// Take over what the server has stored. Until it answers, the window uses what it remembers. Loaded
+// again when the status brings another revision of them: another window changed them, or this
+// load failed (see applyStatus).
 async function loadSettings() {
-  let stored;
+  state.settingsTried = Date.now();
+  let data;
   try {
-    ({ settings: stored, defaults: state.settingsDefaults } = await api('GET', '/api/settings'));
+    data = await api('GET', '/api/settings');
   } catch {
-    return;  // a server from before the settings: the window keeps what it remembers
+    return;  // the status tries again (a server from before the settings: the window keeps what it remembers)
   }
-  state.serverSettings = stored;
-  for (const item of [...SETTINGS, ...FEATURES].flatMap((group) => group.items)) {
-    if (stored[item.key] !== undefined && stored[item.key] !== item.value()) item.apply(stored[item.key]);
+  takeSettings(data);
+}
+
+function takeSettings({ settings, defaults, features: table, revision }) {
+  if (defaults) state.settingsDefaults = defaults;
+  if (table && JSON.stringify(table) !== JSON.stringify(featureTable)) featureTable = table;
+  if (revision != null) state.settingsRevision = revision;
+  state.serverSettings = { ...state.serverSettings, ...settings };
+  for (const item of settingItems()) {
+    if (item.pending) continue;  // its own save is on the way and brings it
+    if (settings[item.key] !== undefined && settings[item.key] !== item.value()) item.apply(settings[item.key]);
+  }
+  paintFeatures();
+  if ($('#settings-dialog').open && !document.activeElement?.matches('.settings-area')) renderSettings();
+}
+
+async function reloadSettings() {
+  if (state.loadingSettings) return;
+  state.loadingSettings = true;
+  try {
+    await loadSettings();
+  } finally {
+    state.loadingSettings = false;
   }
 }
 
@@ -4281,16 +4329,16 @@ function openSettings() {
   $('#settings-error').textContent = '';
   renderSettings();
   $('#settings-dialog').showModal();
-  // The connectors tab, last shown, may be switched off since.
-  const tab = store.get('settingsTab', 'general') === 'connectors' && !feature('connectors') ? 'general' : store.get('settingsTab', 'general');
-  showSettingsTab(tab);
-  if (tab === 'general') $('#settings-body select')?.focus();
+  showSettingsTab(store.get('settingsTab', 'general'));
+  if (store.get('settingsTab', 'general') === 'general') $('#settings-body select')?.focus();
 }
 
-function renderSettings(focusKey = null) {
+// Drawn anew with the focus where it was: a save of one setting must not take it from the next.
+function renderSettings() {
+  const focused = document.activeElement?.id;
   renderSettingGroups($('#settings-body'), SETTINGS);
-  renderSettingGroups($('#features-body'), FEATURES);
-  if (focusKey) $(`#setting-${focusKey}`)?.focus();
+  renderSettingGroups($('#features-body'), featureGroups());
+  if (focused?.startsWith('setting-')) $(`#${CSS.escape(focused)}`)?.focus();
 }
 
 function renderSettingGroups(body, groups) {
@@ -4321,9 +4369,15 @@ function renderSettingGroups(body, groups) {
         option.value = value;
         select.append(option);
       }
-      select.value = item.value();
-      select.disabled = item.disabled?.() || false;
-      select.onchange = () => saveSetting(item, select);
+      select.value = item.pending ? item.latest : item.value();  // a choice on its way stays shown
+      select.onchange = async () => {
+        const question = item.confirm?.(select.value);
+        if (question && !(await ask(question))) {
+          select.value = item.pending ? item.latest : item.value();
+          return;
+        }
+        saveSetting(item, select);
+      };
       const row = el('div', 'settings-row');
       row.append(text, select);
       section.append(row);
@@ -4357,13 +4411,15 @@ let settingsSaving = Promise.resolve();
 function saveSetting(item, select) {
   const value = select.value;
   item.latest = value;
-  settingsSaving = settingsSaving.then(() => storeSetting(item, value));
+  item.pending = (item.pending || 0) + 1;
+  settingsSaving = settingsSaving.then(() => storeSetting(item, value)).finally(() => { item.pending -= 1; });
   return settingsSaving;
 }
 
 async function storeSetting(item, value) {
+  let answer;
   try {
-    await api('PUT', '/api/settings', { [item.key]: value });
+    answer = await api('PUT', '/api/settings', { [item.key]: value });
   } catch (e) {
     const select = $(`#setting-${item.key}`);
     if (select && item.latest === value) select.value = item.value() ?? '';
@@ -4374,6 +4430,7 @@ async function storeSetting(item, value) {
   }
   $('#settings-error').textContent = '';
   item.apply(value);
+  if (answer?.settings) takeSettings(answer);  // the server's own view, the other settings too
   if (item.latest !== value) return;
   if (item.kind === 'text') {
     // Not drawn anew: that would take the focus from where the click that saved it went.
@@ -4381,7 +4438,7 @@ async function storeSetting(item, value) {
     if (area && document.activeElement !== area) area.value = item.value();
     return;
   }
-  renderSettings(item.key);  // its texts may have changed (language)
+  renderSettings();  // texts may have changed (language), and notes of features that need this one
 }
 
 // Switch the interface language. Texts the server makes (titles like "New chat", errors, dividers
@@ -4755,7 +4812,9 @@ function renderConnectors() {
   const refresh = el('button', 'btn', t('conn.refresh'));
   refresh.type = 'button';
   refresh.onclick = openConnectorsTab;
-  head.append(el('p', 'settings-hint', t('conn.hint')), refresh);
+  const hint = el('div', 'settings-text');
+  hint.append(el('p', 'settings-hint', t('conn.hint')), el('p', 'settings-hint settings-warn conn-off-hint', t('conn.offHint')));
+  head.append(hint, refresh);
   body.replaceChildren(head, ...CONNECTOR_KINDS.map(connSection));
   if (focused) $(`#${CSS.escape(focused)}`)?.focus();
 }
@@ -4781,7 +4840,7 @@ function connSection(kind) {
     if (!data.accounts.length) {
       const row = connRow('github', '', t('conn.noGithubAccount'));
       row.actions.append(connButton(t('conn.signIn'), () => connAction('github', 'renew', '', {},
-        { wait: 'conn.waitGithub', done: () => t('conn.githubSignedIn') })));
+        { wait: 'conn.waitGithub', done: () => t('conn.githubSignedIn') }), 'f-connectors'));
       section.append(row.node);
     }
     const link = el('a', '', t('conn.githubApps'));
@@ -4870,7 +4929,7 @@ function gitlabRow(account) {
       connButton(t('conn.renew'), () => connAction('gitlab', 'renew', host, { host }, {
         confirm: { title: t('conn.renewTitle'), text: textWith('conn.renewText', { token: strong(tokenName), host: strong(host) }), yes: t('conn.renew') },
         done: (r) => t('conn.renewed', { date: fullDate(r.expires_at) }),
-      })),
+      }), 'f-connectors'),
       connButton(t('conn.revoke'), () => connAction('gitlab', 'revoke', host, { host }, {
         confirm: { title: t('conn.revokeTitle'), text: textWith('conn.revokeText', { token: strong(tokenName), host: strong(host) }), yes: t('conn.revoke'), danger: true },
         done: (r) => t(r.was_valid ? 'conn.revoked' : 'conn.removed'),
@@ -4890,7 +4949,7 @@ function gitlabRow(account) {
       state.conn.signin.add(host);
       renderConnectors();
       $(`#${CSS.escape(`conn-token-${host}`)}`)?.focus();
-    }, 'primary'));
+    }, 'primary f-connectors'));
   }
   return row.node;
 }
@@ -4921,7 +4980,7 @@ function gitlabSignin(account) {
   }, 'primary');
   input.onkeydown = (ev) => { if (ev.key === 'Enter') save.click(); };
   form.append(create, input, save);
-  const box = el('div');
+  const box = el('div', 'f-connectors');
   box.append(form, el('p', 'settings-hint', t('conn.newTokenHint')));
   return box;
 }
@@ -4935,7 +4994,7 @@ function githubRow(account) {
   if (account.error) row.what.append(connMeta([account.invalid ? t('conn.invalid') : account.error], 'bad'));
   row.actions.append(
     connButton(t('conn.signInAgain'), () => connAction('github', 'renew', user, { user },
-      { wait: 'conn.waitGithub', done: () => t('conn.githubSignedIn') })),
+      { wait: 'conn.waitGithub', done: () => t('conn.githubSignedIn') }), 'f-connectors'),
     connButton(t('conn.signOut'), () => connAction('github', 'revoke', user, { user }, {
       confirm: { title: t('conn.githubSignOutTitle'), text: textWith('conn.githubSignOutText', { user: el('strong', '', user) }), yes: t('conn.signOut'), danger: true },
       done: () => t('conn.githubSignedOut'),
@@ -4959,7 +5018,7 @@ function mcpRow(server, manageUrl) {
   row.actions.append(connButton(signin, () => connAction('mcp', 'renew', name, { name }, {
     wait: 'conn.waitBrowser',
     done: (r) => t(r.claudeai ? 'conn.claudeaiOpened' : 'conn.mcpSignedIn', { name: label }),
-  }), connected ? '' : 'primary'));
+  }), connected ? 'f-connectors' : 'primary f-connectors'));
   if (kind === 'claudeai') {
     if (connected) row.actions.append(connButton(t('conn.disconnect'), () => openExternal(manageUrl)));
   } else {
@@ -5325,7 +5384,7 @@ function answerForm(tab, item) {
   if (!findings.length && !choices.length && !questions.length && !yesNo) return null;
   tab.answerDraft = tab.answerDraft?.uid === item.uid ? tab.answerDraft : { uid: item.uid, picked: {}, notes: {}, findings: null };
   const draft = tab.answerDraft;
-  const form = el('div', 'answer-form');
+  const form = el('div', 'answer-form f-answerHelpers');
   if (findings.length) {
     draft.findings ||= findings.map(() => true);
     form.append(el('div', 'answer-title', t('pick.title', { n: findings.length })));
@@ -5479,7 +5538,7 @@ function enhanceAnswerBlocks(tab, node) {
     if (!bar || !code) continue;
     const text = code.textContent.replace(/\n$/, '');
     const lang = (bar.querySelector('.codeblock-lang')?.textContent || '').toLowerCase();
-    const tools = el('span', 'codeblock-tools');
+    const tools = el('span', 'codeblock-tools f-answerHelpers');
     if (SQL_LANGS.includes(lang) || (lang === 'code' && SQL_START.test(text))) {
       sqlNo += 1;
       const n = sqlNo;
@@ -5489,7 +5548,9 @@ function enhanceAnswerBlocks(tab, node) {
         warn.title = t('sql.placeholders');
         tools.append(warn);
         const copy = bar.querySelector('.codeblock-copy');
-        copy?.addEventListener('click', () => toast(t('sql.placeholdersCopied', { list: holes.join(', ') })));
+        copy?.addEventListener('click', () => {
+          if (feature('answerHelpers')) toast(t('sql.placeholdersCopied', { list: holes.join(', ') }));
+        });
       }
       const result = el('button', 'codeblock-copy', t('sql.result'));
       result.type = 'button';
@@ -5514,7 +5575,7 @@ function sqlResultBox(tab, box, n, sql) {
     box.nextElementSibling.querySelector('textarea').focus();
     return;
   }
-  const form = el('div', 'sql-result');
+  const form = el('div', 'sql-result f-answerHelpers');
   const area = el('textarea');
   area.rows = 5;
   area.placeholder = t('sql.paste');
@@ -6450,7 +6511,7 @@ async function checkRetention() {
     return;  // a server from before this
   }
   const box = $('#retention');
-  box.hidden = !data.warn || store.get('retentionDismissed', false);
+  box.hidden = !data.warn || store.get('retentionDismissed', false) || !feature('keepChats');  // off meanwhile
   if (box.hidden) return;
   const set = el('button', 'btn primary', t('retention.set'));
   set.onclick = async () => {

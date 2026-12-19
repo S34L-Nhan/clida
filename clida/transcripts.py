@@ -158,6 +158,7 @@ class Index:
         with self._lock:
             seen = set()
             keeping = self._keeping()
+            archived = {}  # switched off: the archive's links by file name, read once if a scan needs them
             for path, project in transcript_files():
                 key = str(path)
                 seen.add(key)
@@ -165,9 +166,12 @@ class Index:
                     st = path.stat()
                 except OSError:
                     continue
-                if keeping and not is_kept(key):
+                if not is_kept(key):
                     try:
-                        keep(path, st)
+                        if keeping:
+                            keep(path, st)
+                        else:
+                            relink(path, st, archived)
                     except OSError:
                         traceback.print_exc()  # the chat still shows; the archive tries again next scan
                 try:
@@ -433,6 +437,28 @@ def keep(path: Path, st=None):
             continue
         if same:
             other.unlink(missing_ok=True)
+
+
+def relink(path: Path, st, archived: dict):
+    """With the archive switched off (setting keepChats): no new link, but one there is already moves
+    along when the CLI moved its transcript to another folder's project (EnterWorktree), as keep()
+    does, so the chat stays under its project. archived: filled with the archive's links on first use."""
+    target = ARCHIVE / path.parent.name / path.name
+    if target.exists():
+        return
+    if not archived:
+        for link in ARCHIVE.glob("*/*.jsonl"):
+            archived.setdefault(link.name, []).append(link)
+        archived.setdefault("", [])  # read: not again in this scan
+    for other in archived.get(path.name, []):
+        try:
+            same = (other.stat().st_dev, other.stat().st_ino) == (st.st_dev, st.st_ino)
+        except OSError:
+            continue
+        if same:
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.replace(other, target)
+            return
 
 
 def restore(path: str) -> str:

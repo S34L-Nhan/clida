@@ -148,7 +148,7 @@ When the context fills up, the CLI compacts it: it replaces the conversation wit
 - `/clear` in the CLI starts a new conversation that goes on with the file the CLI was started with (its system prompt names it, and the CLI keeps that); the chat it left keeps the working state as it was, in a copy of its own, and its transcript is changed to name the copy: the recorded system prompt, and wherever the conversation mentions the file (else Claude, resumed there, would go on with the file it wrote before, all the more as the CLI tells it that this one changed). So after `/clear` for a new task, both the old chat and the new one have theirs. A chat that `/resume` goes to keeps its own.
 - A fork starts with the working state as it was at the message it branches off, from the CLI's backups of the files it edited (`~/.claude/file-history/`); without one from then, with a copy of the current file. Its copy of the transcript names that copy, in the system prompt and the conversation alike.
 - Deleting the chat deletes its file. A file no chat uses any more (its transcript gone) goes after 30 days.
-- The CLI records the system prompt in the transcript and sends that one until the next compaction, also when the chat is resumed. So a chat resumed from before gets the hook at once, but the lines in the system prompt only after its next compaction; and with the working state switched off, a resumed chat that was told of its file may still keep it until then (CLIDA lets it, without asking), while the summary no longer gets it.
+- The CLI records the system prompt in the transcript and sends that one until the next compaction, also when the chat is resumed. So a chat resumed from before gets the hook at once, but the lines in the system prompt only after its next compaction; and with the working state switched off, a chat CLIDA resumes that was told of its file may still keep it until then (a permission rule lets it, without asking; a chat resumed with `/resume` inside the CLI asks first, as no hook decides any more), while the summary no longer gets it.
 - Chats started outside CLIDA get none of it. *Arbeitsstand* under *Funktionen* in the settings switches it off for chats started from then on.
 
 ### Attachments
@@ -171,24 +171,28 @@ Under **Kompaktierung** (compaction), see *Working state* above:
 - **Automatisch kompaktieren bei** (compact on its own at): the context size at which the CLI compacts on its own, its `autoCompactWindow` (what `/autocompact` sets in the CLI). *Automatisch* leaves it to the CLI, which tunes it per model; a fixed value can cost many tokens, above all when resuming long chats. For CLIs started or resumed after the change.
 - **Anweisungen für die Zusammenfassung** (instructions for the summary): what a compaction is to keep and leave out. CLIDA's own are filled in; *Standard* (default) brings them back, an empty field gives none. The hook reads them, and the language for its own, at each compaction, so a change applies to running chats too (those started since CLIDA had this). With the working state off, only instructions of your own go along, and only to chats started after that.
 
-The tab **Funktionen** (features) switches what CLIDA does beyond its core (chats, search, folders, history, terminal, the changes view, notes, attachments) on and off. Off is off for the server too: it refuses the feature's requests, and nothing of it runs in the background. What does something on its own, without a click, that costs money, sends data out or changes the CLI is off by default, and so is a new feature while it is marked *experimentell* (experimental).
+The tab **Funktionen** (features) switches what CLIDA does beyond its core (chats, search, folders, history, terminal, the changes view, notes, attachments) on and off. Off is off for the server too: it refuses the feature's requests, and its own work in the background (sorting, the archive) stops. Work begun before goes on to its end: a day's summary or a sorting under way, and the CLIs already running keep what they got when they started (hooks, system prompt), until they start anew.
+
+What does something on its own, without a click, that costs money, sends data out or changes the CLI is off by default, and so is a new feature while it is marked *experimentell* (experimental). The one exception is the working state: it changes each CLI CLIDA starts, but it is what CLIDA is for. A feature that needs another (*Tag zusammenfassen* the start page, *automatisch einsortieren* the sorting) does nothing while that one is off, and says so. Switching *Chats behalten* off asks first.
 
 | Feature | Default | Off |
 |---|---|---|
-| **Startseite** (start page) | on | the start page shows only *Neuer Chat*; the CLI's prompt history is not read for it |
+| **Startseite** (start page) | on | the start page keeps its title and *Neuer Chat*, without calendar, figures and day; the CLI's prompt history is not read for it |
 | **Tag mit Claude zusammenfassen** (sum up a day) | on (`claude -p`, on a click) | no button; summaries made before still show |
-| **Chats in Ordner einsortieren** (sort chats into folders) | on (`claude -p`, on a click) | no wand, and no sorting on its own either |
+| **Chats in Ordner einsortieren** (sort chats into folders) | on (`claude -p`, on a click) | no wand, and no sorting on its own either; switched on again, sorting on its own takes only chats begun from then on |
 | **Chats automatisch einsortieren** (sort chats on their own) | off | see Folders above |
-| **Arbeitsstand** (working state) | on | no system prompt lines, no hooks (see *Working state*) |
-| **Chats behalten** (keep chats) | on | no new hard links in `~/.clida/archive`, no offer for `cleanupPeriodDays`; the archive stays |
-| **Antwort-Helfer** (answer helpers) | on | no forms under Claude's last answer, no buttons on code blocks |
+| **Arbeitsstand** (working state) | on | no system prompt lines, no hooks, unless you wrote instructions of your own for the summary (see *Working state*) |
+| **Chats behalten** (keep chats) | on | no new hard links in `~/.clida/archive`, no offer for `cleanupPeriodDays`; the archive stays, and a link in it still moves along with its transcript |
+| **Antwort-Helfer** (answer helpers) | on | no forms under Claude's last answer, no buttons and SQL notes on code blocks |
 | **Abzweigen** (fork) | on | no fork button |
 | **Dateien zurücksetzen** (restore files) | off, experimental | no restore button |
-| **Tickets und Merge Requests unter dem Kopf** | on | no chips under the header |
-| **Merge Requests (GitLab)** | on | no merge requests page, no state on a merge request's chip (a plain link), no review or approval; glab is not run for it |
+| **Tickets und Merge Requests unter dem Kopf** | on | no chips under the header (the chats' tickets are still found: the start page and sorting use them) |
+| **Merge Requests (GitLab)** | off (asks GitLab without a click) | no merge requests page, no state on a merge request's chip (a plain link), no review or approval; glab is not run for it |
 | **Worktrees** | on | no new worktrees and no worktrees page; a chat in one already can still merge and remove it |
 | **Committen und pushen** (commit and push) | on | the changes view only shows |
-| **Konnektoren** (connectors) | on | no connectors tab |
+| **Konnektoren** (connectors) | on | the connectors tab only revokes accesses, it no longer renews or signs in |
+
+The settings are kept in `~/.clida/settings.json`, also those another version of CLIDA has (`clida main` and `clida dev` switch between them) and values this one cannot use; those it names in `~/.clida/server.log` and leaves as they are. A change made in another window shows within seconds.
 
 The tab **Konnektoren** (connectors) lists the accesses Claude reaches other services with besides its own login, with what each may do. Tokens stay in the server; the page only gets names, scopes and dates.
 
@@ -280,10 +284,10 @@ A new color theme is one block in `static/themes.css`, its name in `THEMES` (`st
 
 Not everyone wants every feature, so each one beyond the core gets a switch in the features tab:
 
-1. Its name and default in `FEATURES` (`clida/settings.py`). **A new feature starts off**, and its name goes into `EXPERIMENTAL` (`static/app.js`), which marks it *experimentell*. Once it has proved itself, it may default to on, unless it does something on its own, without a click, that costs money, sends data out or changes the CLI: that stays off.
-2. Its routes in `FEATURE_ROUTES` (`clida/web.py`), so the server refuses them while it is off. Work the server does on its own (a thread, a hook) asks the setting itself.
-3. Its name in `features` and in a group of `FEATURES` (`static/app.js`). Its controls get the class `f-<name>`, with a rule in the block of `[data-off~=…]` in `static/app.css`; what would load data on its own asks `feature('<name>')` first.
-4. Its label and hint (`feat.<name>`, `feat.<name>Hint`) in `static/i18n.js`, in both languages, and a row in the table under *Settings* above.
+1. One entry in `FEATURES` (`clida/settings.py`): its default, the group the tab shows it in, `requires` if it does nothing without another feature, `experimental`. **A new feature starts off and experimental.** Once it has proved itself it may default to on, unless it does something on its own, without a click, that costs money, sends data out or changes the CLI: that stays off. The window gets this table from the server; it keeps no copy.
+2. Its routes in `FEATURE_ROUTES` (`clida/web.py`), so the server refuses them while it is off (403, code `feature_off`, naming the feature). Work the server does on its own (a thread, a scan, what a CLI gets at its start) asks `effective()` itself; so does a route that stays open for the rest (`start_terminal`, `connector_action`).
+3. Its controls get the class `f-<name>`, with a line in the block of `[data-off~=…]` in `static/app.css`; what would load data on its own asks `feature('<name>')` first (`static/app.js`).
+4. Its label and hint (`feat.<name>`, `feat.<name>Hint`) in `static/i18n.js`, in both languages, and a row in the table under *Settings* above. `tests/test_features.py` checks that each feature has its texts, and that each `f-` class has its rule.
 
 One switch per feature, not per button: each switch doubles the combinations nobody tests.
 

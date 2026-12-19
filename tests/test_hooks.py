@@ -96,11 +96,25 @@ class PreCompact(unittest.TestCase):
         self.assertIn("ValueError", log_lines()[-1]["error"])
 
     def test_without_the_working_state(self):
+        # Then the hook only comes for the user's own instructions: those go along, never the state,
+        # and not CLIDA's own either, also when the user set them back since the CLI began.
         S.state(self.chat, "geheim")
-        code, out = run(hook_command(self.m, self.chat, state=False), {"session_id": self.chat})
-        self.assertIn("Hinweise von CLIDA", out)
+        command = hook_command(self.m, self.chat, state=False)
+        settings.SETTINGS_FILE.write_text(json.dumps({"compactInstructions": "Behalte die Ticketnummern."}))
+        code, out = run(command, {"session_id": self.chat})
+        self.assertIn("Behalte die Ticketnummern.", out)
         self.assertNotIn("geheim", out)
         self.assertIs(log_lines()[-1]["state"], False)
+        settings.SETTINGS_FILE.unlink()
+        self.assertEqual(run(command, {"session_id": self.chat}), (0, ""))
+
+    def test_instructions_too_long_count_as_unset(self):
+        # As the server takes them: longer than it allows, CLIDA's own apply.
+        self.assertEqual(memory.precompact.TEXT_MAX, settings.TEXT_MAX)
+        settings.SETTINGS_FILE.write_text(json.dumps({"compactInstructions": "x" * (settings.TEXT_MAX + 1)}))
+        code, out = run(hook_command(self.m, self.chat), {"session_id": self.chat})
+        self.assertIn("Hinweise von CLIDA", out)
+        self.assertNotIn("xxxx", out)
 
 
 class WhatToKeep(unittest.TestCase):

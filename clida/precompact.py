@@ -55,6 +55,7 @@ import secrets
 import sys
 import time
 
+TEXT_MAX = 4000  # characters of the user's instructions at most, as the server takes them (settings.TEXT_MAX)
 OUTPUT_MAX = 9800  # characters of all a run prints: the CLI keeps more than 10,000 in a file (see above)
 STATE_MAX = OUTPUT_MAX  # characters of the working state, at most (less: what the text around it leaves). With
 # 4000, every state with results in it (4.4-8.9k) was cut, and a chat that did not read its file again after
@@ -324,8 +325,13 @@ def instructions(argv: list, hook: dict, record: dict = None) -> str:
     """PreCompact: what the summary is to keep, and the working state."""
     record = {} if record is None else record
     texts, settings = _texts(argv)
-    # The user's instructions: text, "" for none; anything else (unset) for CLIDA's own.
-    own = settings.get("compactInstructions") if isinstance(settings.get("compactInstructions"), str) else None
+    # The user's instructions: text, "" for none; anything else (unset, or longer than the server
+    # takes) for CLIDA's own. Without the working state (key "-") the hook only comes for the user's
+    # own (memory.cli_args): CLIDA's then stay out, also when they were set back since the CLI began.
+    value = settings.get("compactInstructions")
+    own = value if isinstance(value, str) and len(value) <= TEXT_MAX else None
+    if own is None and argv[2] == "-":
+        own = ""
     keep = (texts["keep"] if own is None else own).strip()
     out = [keep] if keep else []
     record.update(trigger=hook.get("trigger"))

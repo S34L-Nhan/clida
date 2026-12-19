@@ -19,7 +19,7 @@
         <div class="side-head">
           <button class="icon-btn" data-action="toggle-sidebar" data-i18n-label="sidebar.collapse" data-keys="toggleSidebar" data-icon="panel"></button>
           <button class="brand" data-action="home" data-i18n-label="home.open">CLIDA</button>
-          <button class="icon-btn" id="sort-chats" data-action="sort-chats" data-i18n-label="sort.run" data-icon="wand" hidden></button>
+          <button class="icon-btn f-sortChats" id="sort-chats" data-action="sort-chats" data-i18n-label="sort.run" data-icon="wand" hidden></button>
           <button class="icon-btn" data-action="new-folder" data-i18n-label="folder.new" data-icon="folderPlus"></button>
         </div>
         <button class="new-chat" data-action="new-chat" data-i18n-label="chat.new" data-keys="newChat"><span data-icon="plus"></span><span data-i18n="chat.new">Neuer Chat</span></button>
@@ -60,7 +60,7 @@
               </div>
               <button class="btn primary" data-action="new-chat" data-i18n="chat.new">Neuer Chat</button>
             </header>
-            <div class="home-grid">
+            <div class="home-grid f-startPage">
               <div class="home-col">
                 <section id="home-cal" class="home-card cal"></section>
                 <section id="home-stats" class="home-card"></section>
@@ -94,7 +94,7 @@
         <input id="new-branch" class="branch-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="new.branchPlaceholder" data-i18n-label="new.wtExisting">
         <div class="branch-fetch"><button type="button" id="new-fetch" class="link-btn"><span data-icon="refresh"></span><span data-i18n="branches.fetch">Branches vom Remote holen (git fetch)</span></button><span id="new-fetch-state" class="fetch-state"></span></div>
       </div>
-      <p class="dialog-hint" data-i18n="new.worktreeHint"></p>
+      <p class="dialog-hint f-worktrees" data-i18n="new.worktreeHint"></p>
       <p id="new-error" class="error" role="alert"></p>
       <div class="dialog-actions">
         <button type="button" class="btn" value="cancel" data-action="close-dialog" data-i18n="cancel">Abbrechen</button>
@@ -140,7 +140,7 @@
       <button type="button" role="tab" data-settings-tab="general" data-i18n="settings.tabGeneral">Allgemein</button>
       <button type="button" role="tab" data-settings-tab="features" data-i18n="settings.tabFeatures">Funktionen</button>
       <button type="button" role="tab" data-settings-tab="keys" data-i18n="settings.tabKeys">Tastenkürzel</button>
-      <button type="button" role="tab" class="f-connectors" data-settings-tab="connectors" data-i18n="settings.tabConnectors">Konnektoren</button>
+      <button type="button" role="tab" data-settings-tab="connectors" data-i18n="settings.tabConnectors">Konnektoren</button>
     </div>
     <div id="settings-body"></div>
     <div id="features-body" class="keys-body" hidden></div>

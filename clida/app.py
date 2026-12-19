@@ -23,7 +23,7 @@ from .library import Library
 from .memory import Memory
 from .notes import BODY_MAX, PREVIEW_MAX, Notes
 from .search import Search
-from .settings import Settings, tr
+from .settings import Settings, blocked_by, effective, feature_table, tr
 from .terminals import UPLOADS, Terminals, child_env
 from .worktrees import WorktreeError, Worktrees
 
@@ -56,11 +56,19 @@ RETENTION_SAFE = 365  # days of the CLI's cleanupPeriodDays from which on CLIDA 
 
 
 class HttpError(Exception):
-    def __init__(self, status: int, message: str, code: str = None):
+    def __init__(self, status: int, message: str, code: str = None, **extra):
         super().__init__(message)
         self.status = status
         self.message = message
         self.code = code  # for the window to tell this case from others with the same status
+        self.extra = extra  # more for the window, in the answer's JSON
+
+
+def feature_refused(name: str) -> HttpError:
+    """The answer to a request a switched-off feature makes (settings.FEATURES). 403, not 409: the
+    window offers "resume anyway" on a 409 of a resume; with the feature named, it says which."""
+    return HttpError(403, tr("In den Einstellungen ausgeschaltet (Funktionen): ", "Switched off in the settings (features): ")
+                     + name, code="feature_off", feature=name)
 
 
 class Titles:
@@ -133,16 +141,10 @@ def _first_line(text: str, limit: int = 80) -> str:
     return line if len(line) <= limit else line[:limit - 1] + "…"
 
 
-def _sorting_on_its_own(values: dict) -> bool:
-    """Whether chats get their folder on their own: the setting autoSort, and the sorting itself
-    (the feature sortChats), which it needs."""
-    return values["autoSort"] == "on" and values["sortChats"] == "on"
-
-
 class Desk:
     def __init__(self, claude: str):
         self.settings = Settings()
-        self.index = transcripts.Index(keeping=lambda: self.settings.snapshot()["keepChats"] == "on")
+        self.index = transcripts.Index(keeping=lambda: effective(self.settings.snapshot(), "keepChats"))
         self.titles = Titles()
         self.library = Library()
         self.notes = Notes()
@@ -160,6 +162,7 @@ class Desk:
         self._summing_up = threading.Lock()  # one summary of a day at a time (see journal_summary)
         self._summing_day = None  # the day being summed up
         self._sorting = threading.Lock()  # one sorting of chats into folders at a time (see _sort)
+        self._settings_change = threading.Lock()  # one change of the settings at a time (see update_settings)
         # New on every start: an open window that sees it change reloads, with the new code.
         self.boot = secrets.token_hex(6)
         self._windows = {}  # window id -> time of its last request (monotonic)
@@ -240,8 +243,9 @@ class Desk:
             external.append({"session_id": sid, "pid": pid, "status": registry.cli_status(entry),
                              "kind": entry.get("kind"), "cwd": entry.get("cwd")})
         # Numbered as taken: an answer that overtakes a later one on the way must not undo it.
+        # settings: a window that saw another revision loads the settings anew (another window changed them).
         return {"terminals": terminals, "external": external, "boot": self.boot, "windows": self.windows_open(),
-                "seq": next(self._status_seq)}
+                "settings": self.settings.revision, "seq": next(self._status_seq)}
 
     # -- windows: `clida restart` opens one only when none is open --------------------------
 
@@ -581,10 +585,11 @@ class Desk:
             title = " ".join(str(body.get("title") or "").split())[:200]
             folder = body.get("folder")
             session_id = str(uuid.uuid4())
-            if body.get("worktree") and self.settings.snapshot()["worktrees"] == "off":
-                raise HttpError(409, tr("Worktrees sind in den Einstellungen ausgeschaltet",
-                                        "Worktrees are switched off in the settings"), code="feature_off")
             if body.get("worktree"):
+                # Checked here: the route stays open for all other chats (see web.FEATURE_ROUTES).
+                off = blocked_by(self.settings.snapshot(), "worktrees")
+                if off:
+                    raise feature_refused(off)
                 base, branch = (" ".join(str(body.get(key) or "").split()) or None for key in ("base", "branch"))
                 try:
                     # Never a folder a chat worked in: resuming that chat would work in the new one's.
@@ -1248,6 +1253,10 @@ class Desk:
             raise HttpError(502, str(e))
 
     def connector_action(self, kind: str, action: str, body: dict) -> dict:
+        # Switched off, the connectors tab only revokes: an access must always be taken back.
+        off = blocked_by(self.settings.snapshot(), "connectors")
+        if action != "revoke" and off:
+            raise feature_refused(off)
         handler = getattr(connectors, f"{kind}_{action}", None)
         if handler is None:
             raise HttpError(404, tr("Nicht gefunden", "Not found"))
@@ -1560,19 +1569,23 @@ class Desk:
     def get_settings(self) -> dict:
         # The text a setting left unset stands for, for the window to show and edit.
         defaults = {"compactInstructions": precompact.TEXTS[tr("de", "en")]["keep"]}
-        return {"settings": self.settings.snapshot(), "defaults": defaults}
+        return {"settings": self.settings.snapshot(), "defaults": defaults, "features": feature_table(),
+                "revision": self.settings.revision}
 
     def update_settings(self, body: dict) -> dict:
-        before = _sorting_on_its_own(self.settings.snapshot())
-        try:
-            settings = self.settings.update(body)
-        except ValueError as e:
-            raise HttpError(400, tr("Ungültige Einstellung: ", "Invalid setting: ") + str(e))
-        if _sorting_on_its_own(settings) != before:
-            # Switched on, it takes the chats begun from now on; those before are the button's. Also
-            # when the sorting itself comes back: the chats begun while it was off are not for it.
-            self.library.set_sort_since(time.time() if _sorting_on_its_own(settings) else None)
-        return {"settings": settings}
+        with self._settings_change:  # before and after of one change, not of two at once
+            before = effective(self.settings.snapshot(), "autoSort")
+            try:
+                settings = self.settings.update(body)
+            except ValueError as e:
+                raise HttpError(400, tr("Ungültige Einstellung: ", "Invalid setting: ") + str(e))
+            except OSError as e:
+                raise HttpError(500, tr("Einstellungen ließen sich nicht speichern: ", "Could not save the settings: ") + str(e))
+            if effective(settings, "autoSort") != before:
+                # Switched on, it takes the chats begun from now on; those before are the button's. Also
+                # when the sorting itself comes back: the chats begun while it was off are not for it.
+                self.library.set_sort_since(time.time() if effective(settings, "autoSort") else None)
+        return {"settings": settings, "revision": self.settings.revision}
 
     # -- sorting chats into folders (sorting.py) --------------------------------------------
 
@@ -1582,7 +1595,7 @@ class Desk:
         while True:
             time.sleep(SORT_EVERY)
             try:
-                if _sorting_on_its_own(self.settings.snapshot()):
+                if effective(self.settings.snapshot(), "autoSort"):
                     self._sort(auto=True)
             except Exception:  # a thread of its own: it tries again next time
                 traceback.print_exc()
