@@ -224,7 +224,7 @@ def _clip(text: str, limit: int) -> str:
 def summary_input(day: str, chats: list, lang: str) -> str:
     """The material for a summary of the day: per chat its title, folder, tickets, the prompts of
     the day and Claude's last answer that day. Not the session note: notes are private, Claude
-    never sees them (README). chats: dicts as Desk.journal_day makes them, each with "answer"
+    never sees them (docs/features.md, Notes). chats: dicts as Desk.journal_day makes them, each with "answer"
     (or None)."""
     de = lang != "en"
     head = [("Tag: " if de else "Day: ") + day_label(day, lang), ""]
