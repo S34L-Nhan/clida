@@ -1081,7 +1081,6 @@ function setCollapsed(collapsed) {
   $('#app').classList.toggle('collapsed', collapsed);
   $('.sidebar').inert = collapsed;  // 0 px wide, but Tab would still walk through its entries
   store.set('collapsed', collapsed);
-  setTimeout(() => fitTab(activeTab()), 200);
 }
 
 // ---- tabs ---------------------------------------------------------------------------------
@@ -3503,9 +3502,21 @@ function ensureTerminal(tab) {
     if (data.includes('\r')) tab.attachedSinceEnter = false;  // sent: the next drop starts a new input
     send(tab, { t: 'i', d: data });
   });
-  term.onResize(({ cols, rows }) => send(tab, { t: 'r', c: cols, r: rows }));
+  // The CLI draws its screen anew for each size it gets: while a resize runs over several
+  // frames (the sidebar sliding, a window dragged), it gets only the size that stays.
+  term.onResize(({ cols, rows }) => {
+    clearTimeout(tab.sizeTimer);
+    tab.sizeTimer = setTimeout(() => send(tab, { t: 'r', c: cols, r: rows }), SIZE_SETTLE_MS);
+  });
   tab.term = term;
   tab.fit = fit;
+  // Fitted to its own box, not the window's: a bar above it (the working state opened, a note, the
+  // branch and ticket bar arriving) takes rows from it while the window stays as it is.
+  tab.termResize = new ResizeObserver(() => {
+    cancelAnimationFrame(tab.fitFrame);
+    tab.fitFrame = requestAnimationFrame(() => fitTab(tab));
+  });
+  tab.termResize.observe(tab.termHost);
   connect(tab);
 }
 
@@ -3585,6 +3596,9 @@ function disposeTerminal(tab) {
     tab.term.dispose();
     tab.term = null;
     tab.fit = null;
+    tab.termResize?.disconnect();
+    tab.termResize = null;
+    clearTimeout(tab.sizeTimer);
   }
   tab.overlay.hidden = true;
 }
@@ -3599,6 +3613,7 @@ function send(tab, msg) {
 // change makes it draw everything again, and the size it has already sends it no signal: so one
 // row less, then the real size. Sent after the replay, and the CLI's new drawing comes after it.
 const REDRAW_NUDGE_MS = 120;  // apart, so the CLI sees two sizes and not only the last one
+const SIZE_SETTLE_MS = 100;  // a new size of the terminal goes to the CLI once it held this long
 
 function redrawCli(tab) {
   const { cols, rows } = tab.term;
@@ -6097,12 +6112,6 @@ function wire() {
     ev.preventDefault();
     ev.stopPropagation();
   }, true);
-
-  let pending = 0;
-  new ResizeObserver(() => {
-    cancelAnimationFrame(pending);
-    pending = requestAnimationFrame(() => fitTab(activeTab()));
-  }).observe($('#views'));
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
