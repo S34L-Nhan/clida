@@ -96,6 +96,8 @@ import json, re, sys
 text = sys.stdin.read()
 with open({calls!r}, "a") as f:
     f.write(text + "---\\n")
+with open({calls!r} + ".args", "w") as f:
+    json.dump(sys.argv[1:], f)
 if open({mode!r}).read().strip() == "fail":
     print(json.dumps({{"type": "result", "is_error": True, "result": "Credit balance is too low"}}))
     sys.exit(1)
@@ -164,6 +166,9 @@ class Sorting(unittest.TestCase):
         self.assertEqual((got["left"], got["cost"], got["error"]), (1, 0.002, None))
         (sent,) = self.asked()
         self.assertIn("Kürbissuppe", sent)
+        with open(self.calls + ".args") as f:
+            args = json.load(f)
+        self.assertEqual(args[args.index("--tools"):], ["--tools", "", "--strict-mcp-config", "--disallowedTools", "mcp__*"])
         self.assertNotIn("Knopf zum Einsortieren", sent)  # placed by a rule, free
         self.assertNotIn("Brot", sent)
 

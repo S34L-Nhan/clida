@@ -44,6 +44,10 @@ TITLES_FILE = STATE_DIR / "titles.json"
 JOURNAL_DIR = STATE_DIR / "journal"  # the start page's summaries of a day, one file per day
 SUMMARY_TIMEOUT = 300  # seconds the CLI may take to sum up a day
 SUMMARY_MODEL = "sonnet"
+# What a claude -p of CLIDA's own gets, for no tools at all: --tools "" takes only the built-in ones,
+# and the MCP servers of the user's settings would still come; an allowed one could then be called
+# from what the material sent says (prompts, answers, titles).
+NO_TOOLS = ("--tools", "", "--strict-mcp-config", "--disallowedTools", "mcp__*")
 SORT_MODEL = "sonnet"  # what decides the folder of a chat no rule places (sorting.py)
 SORT_TIMEOUT = 180  # seconds the CLI may take to sort one batch of chats
 SORT_EVERY = 20  # seconds between looks for new chats to sort, while automatic sorting is on
@@ -1513,11 +1517,8 @@ class Desk:
             for chat in chats:
                 chat["answer"] = transcripts.last_answer(chat["paths"], day) if chat["paths"] else None
             lang = tr("de", "en")
-            # No tools at all: --tools "" takes only the built-in ones; MCP servers from the user's
-            # settings would still come, and an allowed one could be called from what the day says.
             argv = [self.terminals.claude, "-p", "--output-format", "json", "--no-session-persistence",
-                    "--model", SUMMARY_MODEL, "--system-prompt", journal.summary_system_prompt(lang), "--tools", "",
-                    "--strict-mcp-config", "--disallowedTools", "mcp__*"]
+                    "--model", SUMMARY_MODEL, "--system-prompt", journal.summary_system_prompt(lang), *NO_TOOLS]
             JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
             try:
                 # UTF-8 whatever the locale, and a lone surrogate (half an emoji in a prompt) replaced.
@@ -1701,10 +1702,12 @@ class Desk:
     def _ask_claude(self, chats: list, folders: list, members: dict) -> tuple:
         """Claude's folder for each chat (claude -p, no tools, no transcript kept), and the cost."""
         argv = [self.terminals.claude, "-p", "--output-format", "json", "--no-session-persistence",
-                "--model", SORT_MODEL, "--system-prompt", sorting.SYSTEM_PROMPT, "--tools", ""]
+                "--model", SORT_MODEL, "--system-prompt", sorting.SYSTEM_PROMPT, *NO_TOOLS]
         STATE_DIR.mkdir(parents=True, exist_ok=True)
+        # UTF-8 whatever the locale, and a lone surrogate (half an emoji in a title) replaced.
         done = subprocess.run(argv, input=sorting.claude_input(chats, folders, members), capture_output=True,
-                              text=True, timeout=SORT_TIMEOUT, cwd=str(STATE_DIR), env=child_env())
+                              encoding="utf-8", errors="replace", timeout=SORT_TIMEOUT, cwd=str(STATE_DIR),
+                              env=child_env())
         try:
             result = journal.parse_result(done.stdout)
         except ValueError as e:
