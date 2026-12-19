@@ -1122,7 +1122,8 @@ button.day-chat-title:hover { color: var(--accent); text-decoration: underline; 
 [data-off~="gitlab"] .f-gitlab,
 [data-off~="worktrees"] .f-worktrees,
 [data-off~="commitPush"] .f-commitPush,
-[data-off~="connectors"] .f-connectors { display: none !important; }
+[data-off~="connectors"] .f-connectors,
+[data-off~="voice"] .f-voice { display: none !important; }
 /* Connectors switched off: only revoking stays, and the tab says so. */
 .conn-off-hint { display: none; }
 [data-off~="connectors"] .conn-off-hint { display: block; }
@@ -1335,3 +1336,87 @@ button.day-chat-title:hover { color: var(--accent); text-decoration: underline; 
 .dialog .mr-filters .mr-search { flex: 1; min-width: 200px; }
 .mr-meta { color: var(--muted); font-size: 12px; margin-top: 1px; }
 .btn.approve:hover { color: var(--ok); border-color: var(--ok); }
+
+/* ---- voice input (static/voice.js) ------------------------------------------------------ */
+
+.mic-btn.recording { color: var(--danger-text); background: var(--danger); animation: pulse 1.2s ease-in-out infinite; }
+.mic-btn.busy { color: var(--accent); }
+.mic-btn.offline { opacity: 0.5; }
+.mic-btn { touch-action: none; }
+
+/* While recording and transcribing: a pill at the bottom of the chat, with the level. */
+.voice-indicator {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.voice-indicator[hidden] { display: none; }
+.voice-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: pulse 1.2s ease-in-out infinite; }
+.voice-indicator[data-phase="stopping"] .voice-dot,
+.voice-indicator[data-phase="processing"] .voice-dot { background: var(--accent); }
+.voice-meter { width: 90px; height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; }
+.voice-level { display: block; height: 100%; width: 0; background: var(--ok); transition: width 80ms linear; }
+.voice-time { min-width: 2.6em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.voice-cancel { width: 26px; height: 26px; }
+
+/* The preview: what was heard, to check and edit, then send or put into the prompt. */
+.voice-preview {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 7;
+  width: min(860px, calc(100% - 32px));
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.voice-preview[hidden] { display: none; }
+.voice-preview-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.voice-preview-head h2 { margin: 0; font-size: 14px; }
+.voice-target { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.voice-status { color: var(--muted); font-size: 12.5px; }
+.voice-text {
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 system-ui, sans-serif;
+  resize: none;
+}
+.voice-text:focus { outline: none; border-color: var(--accent); }
+.voice-raw { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; }
+.voice-raw summary { cursor: pointer; }
+.voice-raw p { margin: 4px 0 0; white-space: pre-wrap; }
+.voice-preview-foot { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.voice-keys { flex: 1; color: var(--muted); font-size: 12px; }
+
+.settings-hotkey-box { display: flex; gap: 8px; align-items: center; }
+.settings-hotkey {
+  width: 190px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+.settings-hotkey:focus { outline: none; border-color: var(--accent); }

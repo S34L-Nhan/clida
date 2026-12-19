@@ -1,0 +1,201 @@
+"""clida voice install [--model small|medium|turbo] [--no-bridge]
+clida voice status
+
+install builds what voice input needs, on this machine, into ~/.clida/voice:
+1. whisper.cpp, as source at a fixed tag whose commit is checked, built with cmake for this CPU (on a
+   Mac with Metal), together with CLIDA's worker (native/worker.cpp);
+2. the model the settings name (or --model) and the VAD model, from Hugging Face at a fixed revision,
+   checked by SHA-256;
+3. the host bridge for the platform the window runs on (launch.py; Windows so far).
+Nothing of it goes into the repository or a package: each machine fetches its own (see
+THIRD_PARTY_NOTICES.md). Running it again only does what is missing or changed.
+"""
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+from ..settings import Settings, effective
+from . import HOME, NATIVE, engine, launch
+
+WHISPER_REPO = "https://github.com/ggml-org/whisper.cpp.git"
+WHISPER_TAG = "v1.9.6"
+WHISPER_COMMIT = "96ec4d9823e9d0211944172da35f9f29134af990"
+SRC = HOME / "src" / "whisper.cpp"
+BUILD = HOME / "build"
+COMPILERS = ("c++", "g++", "clang++")
+
+
+class InstallError(Exception):
+    pass
+
+
+def say(text: str = ""):
+    print(text, flush=True)
+
+
+def missing_tools() -> list:
+    out = [tool for tool in ("git", "cmake") if not shutil.which(tool)]
+    if not any(shutil.which(c) for c in COMPILERS):
+        out.append("c++")
+    return out
+
+
+def tools_hint(missing: list) -> str:
+    if sys.platform == "darwin":
+        return "xcode-select --install   # git, clang\n  brew install cmake"
+    packages = {"git": "git", "cmake": "cmake", "c++": "g++"}
+    return "sudo apt install " + " ".join(packages[tool] for tool in missing)
+
+
+def _run(argv, **kwargs):
+    done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, **kwargs)
+    if done.returncode != 0:
+        tail = "\n".join((done.stdout + done.stderr).strip().splitlines()[-25:])
+        raise InstallError(f"{' '.join(str(a) for a in argv[:3])} … failed:\n{tail}")
+    return done.stdout.strip()
+
+
+def source_commit():
+    if not (SRC / ".git").exists():
+        return None
+    try:
+        return _run(["git", "-C", str(SRC), "rev-parse", "HEAD"])
+    except InstallError:
+        return None
+
+
+def fetch_source():
+    if source_commit() == WHISPER_COMMIT:
+        say(f"  whisper.cpp {WHISPER_TAG}: there")
+        return
+    shutil.rmtree(SRC, ignore_errors=True)
+    SRC.parent.mkdir(parents=True, exist_ok=True)
+    say(f"  whisper.cpp {WHISPER_TAG}: cloning …")
+    _run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", WHISPER_TAG,
+          WHISPER_REPO, str(SRC)], timeout=600)
+    commit = source_commit()
+    if commit != WHISPER_COMMIT:
+        shutil.rmtree(SRC, ignore_errors=True)
+        raise InstallError(f"whisper.cpp {WHISPER_TAG} is commit {commit}, expected {WHISPER_COMMIT}: not used")
+
+
+def build_worker():
+    say("  cmake: configuring …")
+    _run(["cmake", "-S", str(NATIVE), "-B", str(BUILD), f"-DWHISPER_SOURCE={SRC}", "-DCMAKE_BUILD_TYPE=Release"],
+         timeout=600)
+    say("  cmake: building the worker (a minute or two) …")
+    _run(["cmake", "--build", str(BUILD), "--target", "clida-whisper", "-j", str(os.cpu_count() or 2)], timeout=3600)
+    built = BUILD / "clida-whisper"
+    engine.BIN.parent.mkdir(parents=True, exist_ok=True)
+    tmp = engine.BIN.with_suffix(".new")
+    shutil.copy2(built, tmp)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, engine.BIN)
+    say(f"  worker: {engine.BIN}")
+
+
+def sha256(path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def download(url: str, path, sha: str, size: int):
+    """path from url, unless it is there with the right SHA-256. Raises InstallError."""
+    if path.is_file() and path.stat().st_size == size and sha256(path) == sha:
+        say(f"  {path.name}: there")
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    say(f"  {path.name}: downloading {size / 1e6:.0f} MB …")
+    request = urllib.request.Request(url, headers={"User-Agent": "clida"})
+    digest, got, shown = hashlib.sha256(), 0, -1
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response, open(part, "wb") as out:
+            for block in iter(lambda: response.read(1 << 20), b""):
+                out.write(block)
+                digest.update(block)
+                got += len(block)
+                step = got * 10 // size
+                if step != shown and sys.stdout.isatty():
+                    shown = step
+                    print(f"\r    {min(100, step * 10)} %", end="", flush=True)
+        if sys.stdout.isatty():
+            print()
+    except OSError as e:
+        part.unlink(missing_ok=True)
+        raise InstallError(f"{path.name}: download failed: {e}")
+    if digest.hexdigest() != sha:
+        part.unlink(missing_ok=True)
+        raise InstallError(f"{path.name}: SHA-256 does not match; the file is not used")
+    os.replace(part, path)
+
+
+def install(model: str, bridge: bool) -> int:
+    say("CLIDA voice input: install")
+    missing = missing_tools()
+    if missing:
+        say(f"Missing: {', '.join(missing)}. Install with:\n  {tools_hint(missing)}")
+        return 1
+    try:
+        say("1. Speech recognition (whisper.cpp)")
+        fetch_source()
+        build_worker()
+        say("2. Models")
+        download(engine.vad_url(), engine.MODELS_DIR / engine.VAD[0], engine.VAD[1], engine.VAD[2])
+        name, sha, size = engine.MODELS[model]
+        download(engine.model_url(model), engine.MODELS_DIR / name, sha, size)
+        say("3. Host bridge")
+        if not bridge:
+            say("  skipped (--no-bridge)")
+        elif launch.supported():
+            say(f"  built: {launch.build(say)}")
+        else:
+            say("  none for this platform yet (bridge/macos/README.md)")
+    except (InstallError, OSError, subprocess.SubprocessError) as e:
+        say(f"\nFailed: {e}")
+        return 1
+    say("\nDone. Switch voice input on in CLIDA: Settings › Features › Voice input (Einstellungen › Funktionen › Spracheingabe).")
+    return 0
+
+
+def status() -> int:
+    values = Settings().snapshot()
+    check = engine.Engine(lambda: values)
+    commit = source_commit()
+    rows = [
+        ("feature", "on" if effective(values, "voice") else "off"),
+        ("whisper.cpp", WHISPER_TAG if commit == WHISPER_COMMIT else (commit or "not fetched")),
+        ("worker", str(engine.BIN) if os.access(engine.BIN, os.X_OK) else "not built"),
+        ("model", f"{check.model_name()} " + ("there" if (engine.MODELS_DIR / engine.MODELS[check.model_name()][0]).is_file() else "missing")),
+        ("VAD model", "there" if (engine.MODELS_DIR / engine.VAD[0]).is_file() else "missing"),
+        ("host bridge", ("built" if launch.built() else "not built") if launch.supported() else "none for this platform yet"),
+    ]
+    for key, value in rows:
+        say(f"{key:12} {value}")
+    return 0 if check.status()["installed"] else 1
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="clida voice")
+    sub = parser.add_subparsers(dest="command", required=True)
+    inst = sub.add_parser("install", help="build whisper.cpp and the host bridge, fetch the model")
+    inst.add_argument("--model", choices=tuple(engine.MODELS), help="instead of the one the settings name")
+    inst.add_argument("--no-bridge", action="store_true", help="do not build the host bridge")
+    sub.add_parser("status", help="what is installed")
+    args = parser.parse_args(argv)
+    if args.command == "status":
+        return status()
+    model = args.model or engine.Engine(Settings().snapshot).model_name()
+    return install(model, not args.no_bridge)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,68 @@
+{
+  "about": "Examples of the voice bridge protocol, version 1 (bridge/PROTOCOL.md). tests/test_voice_protocol.py checks the server against them, `clida-voice.exe --selftest` the Windows bridge. A new bridge should pass them too.",
+  "hotkeys": {
+    "valid": {
+      "ctrl+alt+space": "ctrl+alt+space",
+      "Alt+Ctrl+Space": "ctrl+alt+space",
+      "shift + win + k": "shift+win+k",
+      "f9": "f9",
+      "F24": "f24",
+      "pause": "pause",
+      "ctrl+shift+f12": "ctrl+shift+f12",
+      "alt+0": "alt+0",
+      "win+pagedown": "win+pagedown"
+    },
+    "invalid": ["", "a", "space", "ctrl+", "+a", "ctrl+ctrl+a", "hyper+a", "ctrl+alt+enter", "ctrl+f25", "ctrl+ä", "cmd+a", "ctrl+alt+space+x"]
+  },
+  "audio": [
+    {"id": 7, "seq": 3, "pcm_hex": "0100ff7f", "frame_hex": "01000700030000000100ff7f"},
+    {"id": 65535, "seq": 4294967295, "pcm_hex": "", "frame_hex": "0100ffffffffffff"}
+  ],
+  "bad_audio_hex": ["", "01000700", "02000700030000000100", "010007000300000001"],
+  "from_bridge": {
+    "valid": [
+      {"type": "hello", "protocol": 1, "min": 1, "os": "windows 10.0.26300", "version": "1.0.0", "caps": ["hotkey", "mic"]},
+      {"type": "hotkey", "state": "down"},
+      {"type": "hotkey", "state": "up", "extra": "ignored"},
+      {"type": "rec.started", "id": 7},
+      {"type": "rec.ended", "id": 7, "frames": 12, "reason": "stopped"},
+      {"type": "status", "mic": "ok", "hotkey": "registered", "devices": ["Mikrofon (Realtek(R) Audio)"], "device": ""},
+      {"type": "error", "code": "mic_denied", "message": "access denied"},
+      {"type": "ping"},
+      {"type": "pong"}
+    ],
+    "ignored": [
+      {"type": "telemetry", "anything": 1}
+    ],
+    "invalid": [
+      {"protocol": 1},
+      {"type": "hello", "protocol": 1},
+      {"type": "hotkey", "state": "sideways"},
+      {"type": "rec.started", "id": "7"},
+      {"type": "rec.started", "id": -1},
+      {"type": "rec.ended", "id": 7},
+      {"type": "status", "devices": "one"},
+      {"type": "status", "mic": "maybe"},
+      {"type": "Hello", "protocol": 1, "min": 1, "os": "x", "version": "1"},
+      {"type": "error", "code": 5}
+    ]
+  },
+  "from_server": [
+    {"type": "welcome", "protocol": 1, "config": {"hotkey": "ctrl+alt+space", "device": "", "max_seconds": 120}},
+    {"type": "config", "config": {"hotkey": "f9", "device": "Mikrofon", "max_seconds": 120}},
+    {"type": "rec.start", "id": 1},
+    {"type": "rec.stop", "id": 1},
+    {"type": "rec.cancel", "id": 1},
+    {"type": "focus"},
+    {"type": "bye", "reason": "shutdown"},
+    {"type": "ping"},
+    {"type": "pong"},
+    {"type": "something.new", "field": true}
+  ],
+  "negotiate": [
+    {"hello": [1, 1], "result": 1},
+    {"hello": [3, 1], "result": 1},
+    {"hello": [3, 2], "result": null},
+    {"hello": [1, 2], "result": "error"}
+  ]
+}

@@ -91,6 +91,7 @@ The start page shows what was done with Claude on which day, for the daily stand
 | **[Notes](docs/features.md#notes)** | Private notes on a chat or on a message. Claude never sees them. |
 | **[Working state](docs/working-state.md)** | Claude keeps a short file on where the work stands, and gets it back after each compaction. |
 | **[Attachments](docs/features.md#attachments)** | Paste screenshots, drop files or folders on the terminal. |
+| **[Voice input](docs/voice.md)** | Dictate to a chat with a hotkey that works anywhere in Windows, or a chat's microphone button. whisper.cpp recognizes German and English on this machine; rules take out *äh* and stutters, Claude smooths the rest if you want; a preview to check and edit before it is sent. Off by default, experimental. |
 | **[Settings](docs/settings.md)** | Language, notifications, color themes, diff colors and compaction. Every feature beyond the core can be switched off. Connectors and keyboard shortcuts. |
 
 ## Commands
@@ -106,6 +107,7 @@ clida main       # switch back to main (the released version) and restart
 clida serve      # run the server in the foreground with logs
 clida url        # a one-time login link (60 s) for another browser
 clida shortcut   # create the desktop shortcut again
+clida voice install   # build whisper.cpp and the voice bridge, fetch the model (see Voice input)
 ```
 
 `clida update` always pulls the branch clida is on: `main` after the install, `dev` after `clida dev`. `clida dev` and `clida main` only switch, to the branch as this checkout has it, and say when origin has newer commits for `clida update` to pull. Both refuse while `~/clida` has changes not committed.
@@ -144,8 +146,9 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
 | [Features](docs/features.md) | Every feature in detail: chats, the history, answering Claude, forks, the changes view, worktrees, merge requests, the start page, notes, attachments |
 | [Working state](docs/working-state.md) | How Claude's notes on the work survive a compaction, and what CLIDA gives each CLI for it |
 | [Settings](docs/settings.md) | Language, themes, compaction, the features you can switch off, connectors, keyboard shortcuts |
+| [Voice input](docs/voice.md) | Dictating to a chat: setting it up, the hotkey, the preview, cleaning, models, privacy |
 | [For developers](docs/development.md) | Layout of the code, adding a setting or a feature, security, where CLIDA keeps its data |
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The frontend libraries in `node_modules` keep their own licenses: MIT (xterm.js, marked), BSD-3-Clause (highlight.js) and MPL-2.0 or Apache-2.0 (DOMPurify).
+MIT, see [LICENSE](LICENSE). The frontend libraries in `node_modules` keep their own licenses: MIT (xterm.js, marked), BSD-3-Clause (highlight.js) and MPL-2.0 or Apache-2.0 (DOMPurify). What voice input fetches is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

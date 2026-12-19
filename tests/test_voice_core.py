@@ -1,0 +1,380 @@
+"""The voice core: when a recording starts and ends (hotkey and button, held and toggled), its limits,
+what a bridge that goes or misbehaves does to it, and what the windows hear. The bridge, the engine
+and the cleanup are stand-ins; the clock is the test's."""
+
+import math
+import struct
+import unittest
+
+from clida.voice import core as C
+from clida.voice import protocol as P
+
+FRAME = P.BYTES_PER_SECOND // 10  # 100 ms, as a bridge sends
+
+
+def tone(seconds: float, amplitude: int = 8000) -> bytes:
+    n = int(P.RATE * seconds)
+    return struct.pack(f"<{n}h", *(int(amplitude * math.sin(2 * math.pi * 440 * i / P.RATE)) for i in range(n)))
+
+
+class Link:
+    def __init__(self):
+        self.sent, self.closed = [], None
+
+    def send(self, msg):
+        self.sent.append(msg)
+
+    def close(self, code, reason):
+        self.closed = (code, reason)
+
+    def kinds(self):
+        return [m["type"] for m in self.sent]
+
+
+class Engine:
+    def __init__(self, text="Äh, öffne die die Datei.", language="de", error=None):
+        self.text, self.language, self.error = text, language, error
+        self.calls, self.warmed = [], 0
+
+    def transcribe(self, pcm, language, prompt):
+        self.calls.append((len(pcm), language, prompt))
+        if self.error:
+            raise self.error
+        return {"text": self.text, "language": self.language if language == "auto" else language}
+
+    def status(self):
+        return {"installed": True, "model": "small"}
+
+    def warm(self):
+        self.warmed += 1
+
+
+class Cleaner:
+    def __init__(self, smoothed="Öffne die Datei.", error=None):
+        self.smoothed, self.error, self.asked = smoothed, error, []
+
+    def rules(self, text, language):
+        return text.replace("Äh, ö", "Ö")
+
+    def hallucination(self, text):
+        return "ZDF" in text
+
+    def claude(self, text, language):
+        self.asked.append(text)
+        if self.error:
+            raise self.error
+        return self.smoothed
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.values = {"voice": "on", "voiceCleanup": "off", "voiceMode": "hold", "voiceHotkey": None,
+                       "voiceLanguage": "auto", "voiceVocabulary": "CLIDA", "voiceMicrophone": None}
+        self.engine, self.cleaner, self.clock = Engine(), Cleaner(), Clock()
+        self.core = C.VoiceCore(lambda: self.values, self.engine, self.cleaner, clock=self.clock,
+                                spawn=lambda fn, *args: fn(*args))
+        self.events = []
+        self.core.subscribe(self.events.append)
+        self.link = Link()
+        self.core.attach(self.link, {"os": "windows", "version": "1.0"}, 1)
+
+    def of(self, kind):
+        return [e for e in self.events if e["type"] == kind]
+
+    def phase(self):
+        return self.core.snapshot()["phase"]
+
+    def record(self, seconds=1.0, pcm=None, source="hotkey", end=True):
+        """Start by the hotkey (or button), send the audio as the bridge would, let go, end."""
+        press = self.core.hotkey if source == "hotkey" else self.core.button
+        press("down")
+        uid = self.link.sent[-1]["id"]
+        self.core.rec_started(uid)
+        data = tone(seconds) if pcm is None else pcm
+        frames = 0
+        for at in range(0, len(data), FRAME):
+            self.core.audio(uid, frames, data[at:at + FRAME])
+            frames += 1
+        press("up")
+        if end:
+            self.core.rec_ended(uid, frames, "stopped")
+        return uid
+
+
+class Attach(Base):
+    def test_welcome_with_the_config(self):
+        self.assertEqual(self.link.sent[0], {"type": "welcome", "protocol": 1,
+                                             "config": {"hotkey": "ctrl+alt+space", "device": "", "max_seconds": 120}})
+        state = self.of("state")[-1]
+        self.assertTrue(state["bridge"]["connected"])
+        self.assertEqual((state["bridge"]["os"], state["phase"], state["enabled"]), ("windows", "idle", True))
+
+    def test_a_second_bridge_replaces_the_first(self):
+        second = Link()
+        self.core.hotkey("down")
+        self.core.attach(second, {"os": "windows", "version": "1.1"}, 1)
+        self.assertEqual(self.link.closed, (P.CLOSE_REPLACED, "replaced"))
+        self.assertEqual(self.of("error")[-1]["code"], "bridge_lost", "its recording is gone")
+        self.assertEqual(self.phase(), "idle")
+        self.core.detach(self.link)  # the old one's reader ends later: changes nothing
+        self.assertTrue(self.core.bridge_connected())
+
+    def test_detach_while_recording(self):
+        self.core.hotkey("down")
+        self.core.detach(self.link)
+        self.assertEqual((self.phase(), self.of("error")[-1]["code"]), ("idle", "bridge_lost"))
+        self.assertFalse(self.core.snapshot()["bridge"]["connected"])
+        self.core.hotkey("down")
+        self.assertEqual(self.of("error")[-1]["code"], "no_bridge")
+
+    def test_config_follows_the_settings(self):
+        self.values.update(voiceHotkey="f9", voiceMicrophone="USB")
+        self.core.settings_changed()
+        self.assertEqual(self.link.sent[-1], {"type": "config", "config": {"hotkey": "f9", "device": "USB", "max_seconds": 120}})
+
+    def test_switched_off_sends_it_away(self):
+        self.values["voice"] = "off"
+        self.core.settings_changed()
+        self.assertEqual(self.link.sent[-1], {"type": "bye", "reason": "disabled"})
+        self.assertEqual(self.link.closed, (1000, "disabled"))
+        sent = len(self.link.sent)
+        self.core.hotkey("down")
+        self.assertEqual(len(self.link.sent), sent, "keys do nothing while off")
+
+    def test_shutdown(self):
+        self.core.shutdown()
+        self.assertEqual((self.link.sent[-1], self.link.closed), ({"type": "bye", "reason": "shutdown"}, (1001, "shutdown")))
+
+
+class Keys(Base):
+    def test_hold(self):
+        uid = self.record(1.0)
+        self.assertEqual(self.link.kinds()[1:], ["rec.start", "rec.stop", "focus"])
+        self.assertEqual(self.link.sent[1]["id"], uid)
+        self.assertEqual(self.engine.warmed, 1, "the model loads while the user speaks")
+        result = self.of("result")[-1]
+        self.assertEqual((result["raw"], result["text"], result["language"], result["pending"]),
+                         ("Äh, öffne die die Datei.", "Öffne die die Datei.", "de", False))
+        self.assertEqual(self.engine.calls, [(P.BYTES_PER_SECOND, "auto", "CLIDA")])
+        self.assertEqual(self.phase(), "idle")
+        phases = [e["phase"] for e in self.of("state")]
+        self.assertLess(phases.index("recording"), phases.index("stopping"))
+        self.assertLess(phases.index("stopping"), phases.index("processing"))
+
+    def test_toggle(self):
+        self.values["voiceMode"] = "toggle"
+        self.core.hotkey("down")
+        self.core.hotkey("up")
+        self.assertEqual(self.phase(), "recording", "letting go does not stop it")
+        uid = self.link.sent[-1]["id"]
+        self.core.audio(uid, 0, tone(0.5))
+        self.core.hotkey("down")
+        self.assertEqual((self.phase(), self.link.sent[-1]), ("stopping", {"type": "rec.stop", "id": uid}))
+
+    def test_button_and_hotkey_do_not_stop_each_other(self):
+        self.core.button("down")
+        self.core.hotkey("up")
+        self.assertEqual(self.phase(), "recording", "the hotkey's release does not end the button's recording")
+        self.core.hotkey("down")
+        self.assertEqual(self.phase(), "recording")
+        self.core.button("up")
+        self.assertEqual(self.phase(), "stopping")
+
+    def test_the_button_does_not_bring_the_window_up(self):
+        self.record(1.0, source="button")
+        self.assertNotIn("focus", self.link.kinds(), "the user is in the window already")
+
+    def test_busy_while_processing(self):
+        def slow(pcm, language, prompt):
+            self.core.hotkey("down")  # pressed again during the transcription
+            return {"text": "Hallo.", "language": "de"}
+        self.engine.transcribe = slow
+        self.record(1.0)
+        self.assertEqual(self.of("notice")[-1]["code"], "busy")
+        self.assertEqual(self.link.kinds().count("rec.start"), 1)
+
+    def test_ids_wrap(self):
+        self.core._ids = iter([P.ID_MAX - 1, P.ID_MAX, P.ID_MAX + 1])
+        seen = []
+        for _ in range(3):
+            self.core.hotkey("down")
+            seen.append(self.link.sent[-1]["id"])
+            self.core.cancel()
+        self.assertEqual(seen, [P.ID_MAX, 1, 2])
+
+
+class Limits(Base):
+    def test_too_short(self):
+        self.record(0.2)
+        self.assertEqual(self.of("notice")[-1]["code"], "too_short")
+        self.assertEqual(self.engine.calls, [])
+
+    def test_silence_is_not_transcribed(self):
+        self.record(1.0, pcm=b"\0" * P.BYTES_PER_SECOND)
+        self.assertEqual(self.of("error")[-1]["code"], "silent")
+        self.assertEqual(self.engine.calls, [])
+
+    def test_too_long_stops_by_itself(self):
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        second = tone(1.0)
+        for seq in range(C.MAX_SECONDS + 1):
+            self.core.audio(uid, seq, second)
+        self.assertEqual(self.of("notice")[-1]["code"], "too_long")
+        self.assertEqual(self.link.sent[-1], {"type": "rec.stop", "id": uid})
+        self.core.rec_ended(uid, C.MAX_SECONDS + 1)
+        self.assertEqual(self.engine.calls[0][0], C.MAX_SECONDS * P.BYTES_PER_SECOND, "cut at the limit")
+
+    def test_no_start_from_the_bridge(self):
+        self.core.hotkey("down")
+        self.clock.now += C.START_WAIT + 0.1
+        self.core.tick()
+        self.assertEqual((self.phase(), self.of("error")[-1]["code"]), ("idle", "mic_no_start"))
+        self.assertEqual(self.link.kinds()[-1], "rec.cancel")
+
+    def test_no_end_from_the_bridge(self):
+        uid = self.record(1.0, end=False)
+        self.assertEqual(self.phase(), "stopping")
+        self.clock.now += C.STOP_WAIT + 0.1
+        self.core.tick()
+        self.assertEqual(len(self.engine.calls), 1, "what came is transcribed")
+        self.core.rec_ended(uid, 10)  # late: nothing happens
+        self.assertEqual(len(self.engine.calls), 1)
+
+    def test_levels_are_throttled(self):
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        for seq in range(5):
+            self.core.audio(uid, seq, tone(0.1))
+        self.assertEqual(len(self.of("level")), 1, "the clock did not move")
+        self.clock.now += C.LEVEL_EVERY
+        self.core.audio(uid, 5, tone(0.1))
+        self.assertEqual(len(self.of("level")), 2)
+        self.assertLess(self.of("level")[-1]["db"], 0)
+
+
+class Bridge(Base):
+    def test_gap_in_the_audio_breaks_the_protocol(self):
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        self.core.audio(uid, 0, tone(0.1))
+        with self.assertRaises(P.ProtocolError):
+            self.core.audio(uid, 2, tone(0.1))
+
+    def test_frames_said_must_match(self):
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        self.core.audio(uid, 0, tone(0.1))
+        with self.assertRaises(P.ProtocolError):
+            self.core.rec_ended(uid, 3)
+
+    def test_late_frames_of_a_cancelled_recording(self):
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        self.core.cancel()
+        self.assertEqual(self.link.sent[-1], {"type": "rec.cancel", "id": uid})
+        self.core.audio(uid, 0, tone(0.1))  # still on its way: ignored, no error
+        self.core.rec_ended(uid, 1)
+        self.assertEqual((self.phase(), self.engine.calls), ("idle", []))
+
+    def test_bridge_error_drops_the_recording(self):
+        self.core.hotkey("down")
+        self.core.bridge_error({"type": "error", "code": "mic_denied", "message": "no"})
+        self.assertEqual(self.phase(), "idle")
+        error = self.of("error")[-1]
+        self.assertEqual(error["code"], "mic_denied")
+        self.assertIn("Mikrofon", error["message"], "in the language set (German by default)")
+
+    def test_unknown_bridge_error_keeps_its_message(self):
+        self.core.bridge_error({"type": "error", "code": "strange", "message": "something odd"})
+        self.assertEqual(self.of("error")[-1], {"type": "error", "code": "strange", "message": "something odd"})
+
+    def test_status(self):
+        self.core.bridge_status({"type": "status", "mic": "ok", "hotkey": "taken", "devices": ["A", "B"]})
+        state = self.of("state")[-1]
+        self.assertEqual((state["bridge"]["devices"], state["bridge"]["hotkey"]), (["A", "B"], "taken"))
+        self.assertEqual(self.of("error")[-1]["code"], "hotkey_taken")
+
+    def test_ended_with_an_error(self):
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        self.core.audio(uid, 0, tone(0.5))
+        self.core.rec_ended(uid, 1, "error")
+        self.assertEqual((self.phase(), self.engine.calls), ("idle", []))
+
+
+class Processing(Base):
+    def test_engine_missing(self):
+        self.engine.error = C.EngineMissing("Es fehlt: clida-whisper")
+        self.record(1.0)
+        error = self.of("error")[-1]
+        self.assertEqual(error["code"], "engine_missing")
+        self.assertIn("clida-whisper", error["message"])
+        self.assertEqual(self.phase(), "idle")
+
+    def test_engine_fails(self):
+        self.engine.error = C.EngineError("crashed")
+        self.record(1.0)
+        self.assertEqual(self.of("error")[-1]["code"], "transcribe_failed")
+
+    def test_nothing_heard(self):
+        for text in ("", "   ", "Untertitel im Auftrag des ZDF"):
+            self.engine.text = text
+            self.record(1.0)
+            self.assertEqual(self.of("notice")[-1]["code"], "nothing_heard", text)
+        self.assertEqual(self.of("result"), [])
+
+    def test_smoothing_by_claude(self):
+        self.values["voiceCleanup"] = "on"
+        uid = self.record(1.0)
+        result = self.of("result")[-1]
+        self.assertTrue(result["pending"])
+        self.assertEqual(self.cleaner.asked, ["Öffne die die Datei."], "Claude gets the text after the rules")
+        self.assertEqual(self.of("cleaned")[-1], {"type": "cleaned", "id": uid, "text": "Öffne die Datei."})
+
+    def test_smoothing_fails(self):
+        self.values["voiceCleanup"] = "on"
+        self.cleaner.error = C.CleanupError("Claude rephrased the text.")
+        uid = self.record(1.0)
+        self.assertEqual(self.of("cleaned")[-1], {"type": "cleaned", "id": uid, "failed": "Claude rephrased the text."})
+
+    def test_smoothing_needs_voice(self):
+        self.values.update(voiceCleanup="on", voice="on")
+        self.record(1.0)
+        self.assertTrue(self.of("result")[-1]["pending"])
+        self.values["voice"] = "off"
+        self.assertFalse(self.core.snapshot()["smoothing"], "requires voice")
+
+    def test_a_late_subscriber_gets_the_state_first(self):
+        later = []
+        self.core.subscribe(later.append)
+        self.assertEqual(later[0]["type"], "state")
+        self.assertTrue(later[0]["bridge"]["connected"])
+
+    def test_unsubscribe(self):
+        later = []
+        stop = self.core.subscribe(later.append)
+        stop()
+        self.record(1.0)
+        self.assertEqual(len(later), 1)
+
+
+class Level(unittest.TestCase):
+    def test_dbfs(self):
+        self.assertEqual(C.level_dbfs(b""), -120.0)
+        self.assertEqual(C.level_dbfs(b"\0\0" * 100), -120.0)
+        full = struct.pack("<2h", 32767, -32768)
+        self.assertAlmostEqual(C.level_dbfs(full), 0.0, delta=0.1)
+        self.assertAlmostEqual(C.level_dbfs(tone(0.1, 3277)), -23.0, delta=0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,392 @@
+// Voice input in the window (the server's side is clida/voice): the core's events over
+// /ws/voice/events, the microphone button of each chat (held: push to talk, as the hotkey), the
+// indicator while recording, and the preview, where what was heard is checked and edited before it
+// goes to the chat. Recording itself is the host bridge's (bridge/windows), not the browser's.
+//
+// app.js lends what it has (initVoice): api, toast, el, icon, activeTab, sendToChat, feature,
+// keyLabel. It calls voiceSwitched() when the feature changes, micButton(tab) for each chat's
+// header, labelVoice() after a language switch.
+
+import { t } from '/static/i18n.js';
+
+let lent = null;
+const voice = {
+  state: null,  // the core's last state event (null: no connection)
+  socket: null,
+  retry: 0,
+  pressed: false,  // this window's button is held
+  since: 0,  // when the recording began (for the timer)
+  preview: null,  // { id, raw: [..], pieces: [{ id, text }], pending }
+  ui: null,
+};
+
+export function initVoice(deps) {
+  lent = deps;
+  build();
+  document.addEventListener('keydown', escape, true);
+  setInterval(tick, 250);
+}
+
+export const voiceState = () => voice.state;
+
+// The feature was switched (or loaded): connect or let go.
+export function voiceSwitched() {
+  if (lent.feature('voice')) connect();
+  else {
+    voice.socket?.close();
+    voice.socket = null;
+    voice.state = null;
+    closePreview();
+    paint();
+  }
+}
+
+// ---- the events socket ---------------------------------------------------------------------
+
+function connect() {
+  if (voice.socket || !lent.feature('voice')) return;
+  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/voice/events`);
+  voice.socket = socket;
+  socket.onopen = () => { voice.retry = 0; };
+  socket.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    handle(msg);
+  };
+  socket.onclose = () => {
+    if (voice.socket !== socket) return;  // let go of on purpose
+    voice.socket = null;
+    voice.state = null;
+    voice.pressed = false;
+    paint();
+    if (lent.feature('voice')) setTimeout(connect, Math.min(10000, 500 * 2 ** voice.retry++));
+  };
+}
+
+function send(msg) {
+  if (voice.socket?.readyState === WebSocket.OPEN) voice.socket.send(JSON.stringify(msg));
+}
+
+function handle(msg) {
+  switch (msg.type) {
+    case 'state': {
+      const was = voice.state?.phase;
+      voice.state = msg;
+      if (msg.phase === 'recording' && was !== 'recording') voice.since = Date.now();
+      paint();
+      break;
+    }
+    case 'level':
+      meter(msg.db);
+      break;
+    case 'result':
+      openPreview(msg);
+      break;
+    case 'cleaned':
+      cleaned(msg);
+      break;
+    case 'error':
+      lent.toast(msg.message);
+      break;
+    case 'notice':
+      lent.toast(t(`voice.notice.${msg.code}`));
+      break;
+  }
+}
+
+// ---- the button ----------------------------------------------------------------------------
+
+export function micButton() {
+  const button = lent.el('button', 'icon-btn mic-btn f-voice');
+  button.append(lent.icon('mic'));
+  button.onpointerdown = (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();  // no focus taken from the terminal
+    button.setPointerCapture(ev.pointerId);
+    press('down');
+  };
+  button.onpointerup = () => press('up');
+  button.onpointercancel = () => press('up');
+  button.onkeydown = (ev) => {
+    if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) {
+      ev.preventDefault();
+      press('down');
+    }
+  };
+  button.onkeyup = (ev) => {
+    if (ev.key === ' ' || ev.key === 'Enter') {
+      ev.preventDefault();
+      press('up');
+    }
+  };
+  paintButton(button);
+  return button;
+}
+
+function press(state) {
+  if (state === 'up') {
+    if (voice.pressed) send({ type: 'button', state: 'up' });
+    voice.pressed = false;
+    return;
+  }
+  const s = voice.state;
+  if (!s) {
+    lent.toast(t('voice.offline'));
+    return;
+  }
+  if (!s.bridge.connected) {
+    startBridge();
+    return;
+  }
+  if (!s.engine?.installed) {
+    lent.toast(t('voice.engineMissing'));
+    return;
+  }
+  voice.pressed = true;
+  send({ type: 'button', state: 'down' });
+}
+
+async function startBridge() {
+  try {
+    const answer = await lent.api('POST', '/api/voice/bridge');
+    const said = { started: 'voice.bridgeStarting', recently: 'voice.bridgeStarting', not_built: 'voice.bridgeNotBuilt',
+      off: 'voice.noBridge', error: 'voice.bridgeFailed' }[answer.started ? 'started' : answer.reason];
+    if (said) lent.toast(t(said));
+  } catch (e) {
+    lent.toast(e.message);
+  }
+}
+
+// Esc while recording drops the recording.
+function escape(ev) {
+  const phase = voice.state?.phase;
+  if (ev.key !== 'Escape' || !(phase === 'recording' || phase === 'stopping')) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  send({ type: 'cancel' });
+  voice.pressed = false;
+}
+
+// ---- painting ------------------------------------------------------------------------------
+
+function hotkeyLabel() {
+  const key = voice.state?.hotkey;
+  return key ? lent.keyLabel(key.replace(/\bwin\b/, 'cmd')) : '';
+}
+
+function buttonTitle() {
+  const s = voice.state;
+  if (!s) return t('voice.offline');
+  if (!s.bridge.connected) return t('voice.bridgeOffline');
+  if (!s.engine?.installed) return t('voice.engineMissing');
+  return t(s.mode === 'toggle' ? 'voice.buttonToggle' : 'voice.buttonHold', { key: hotkeyLabel() });
+}
+
+function paintButton(button) {
+  const s = voice.state;
+  const phase = s?.phase || 'idle';
+  button.classList.toggle('recording', phase === 'recording' || phase === 'stopping');
+  button.classList.toggle('busy', phase === 'processing');
+  button.classList.toggle('offline', !s?.bridge.connected || !s?.engine?.installed);
+  button.title = buttonTitle();
+  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-pressed', String(phase === 'recording'));
+}
+
+function paint() {
+  for (const button of document.querySelectorAll('.mic-btn')) paintButton(button);
+  const phase = voice.state?.phase || 'idle';
+  const ui = voice.ui;
+  ui.indicator.hidden = !['recording', 'stopping', 'processing'].includes(phase);
+  ui.indicator.dataset.phase = phase;
+  if (phase === 'recording') {
+    ui.label.textContent = t(voice.state.mode === 'toggle' ? 'voice.recordingToggle' : 'voice.recordingHold',
+      { key: voice.state.source === 'button' ? t('voice.theButton') : hotkeyLabel() });
+  } else if (phase === 'stopping' || phase === 'processing') {
+    ui.label.textContent = t('voice.processing');
+    meter(-120);
+  }
+  ui.cancel.hidden = phase !== 'recording' && phase !== 'stopping';
+  tick();
+}
+
+function meter(db) {
+  const share = Math.max(0, Math.min(1, (db + 60) / 50));  // -60 dBFS empty, -10 full
+  voice.ui.level.style.width = `${Math.round(share * 100)}%`;
+}
+
+function tick() {
+  const ui = voice.ui;
+  if (!ui) return;
+  if (voice.state?.phase === 'recording') {
+    const seconds = Math.floor((Date.now() - voice.since) / 1000);
+    ui.time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  } else ui.time.textContent = '';
+  if (voice.preview) target();
+}
+
+export function labelVoice() {
+  if (!voice.ui) return;
+  const ui = voice.ui;
+  ui.cancel.title = t('voice.cancel');
+  ui.heading.textContent = t('voice.preview');
+  ui.send.textContent = t('voice.send');
+  ui.insert.textContent = t('voice.insert');
+  ui.discard.textContent = t('voice.discard');
+  ui.more.title = t('voice.more');
+  ui.rawSummary.textContent = t('voice.original');
+  ui.keys.textContent = t('voice.keys');
+  paint();
+  if (voice.preview) status();
+}
+
+// ---- the indicator and the preview, built once ---------------------------------------------
+
+function build() {
+  const { el, icon } = lent;
+  const indicator = el('div', 'voice-indicator');
+  indicator.hidden = true;
+  indicator.setAttribute('role', 'status');
+  const dot = el('span', 'voice-dot');
+  const label = el('span', 'voice-label');
+  const bar = el('span', 'voice-meter');
+  const level = el('span', 'voice-level');
+  bar.append(level);
+  const time = el('span', 'voice-time');
+  const cancel = el('button', 'icon-btn voice-cancel');
+  cancel.append(icon('x'));
+  cancel.onclick = () => send({ type: 'cancel' });
+  indicator.append(dot, label, bar, time, cancel);
+
+  const preview = el('section', 'voice-preview');
+  preview.hidden = true;
+  preview.setAttribute('aria-labelledby', 'voice-preview-title');
+  const head = el('header', 'voice-preview-head');
+  const heading = el('h2', '');
+  heading.id = 'voice-preview-title';
+  const where = el('span', 'voice-target');
+  const state = el('span', 'voice-status');
+  head.append(heading, where, state);
+  const area = el('textarea', 'voice-text');
+  area.rows = 3;
+  area.spellcheck = true;
+  area.oninput = () => grow(area);
+  area.onkeydown = previewKeys;
+  const raw = el('details', 'voice-raw');
+  const rawSummary = el('summary', '');
+  const rawText = el('p', '');
+  raw.append(rawSummary, rawText);
+  const foot = el('footer', 'voice-preview-foot');
+  const more = micButton();
+  more.classList.add('voice-more');
+  const keys = el('span', 'voice-keys');
+  const discard = el('button', 'btn');
+  discard.onclick = closePreview;
+  const insert = el('button', 'btn');
+  insert.onclick = () => deliver(false);
+  const sendButton = el('button', 'btn primary');
+  sendButton.onclick = () => deliver(true);
+  foot.append(more, keys, discard, insert, sendButton);
+  preview.append(head, area, raw, foot);
+
+  const views = document.getElementById('views');
+  views.append(indicator, preview);
+  voice.ui = { indicator, label, level, time, cancel, preview, heading, where, state, area, raw, rawSummary, rawText,
+    more, keys, discard, insert, send: sendButton };
+  labelVoice();
+}
+
+function grow(area) {
+  area.style.height = 'auto';
+  area.style.height = `${Math.min(area.scrollHeight + 2, 320)}px`;
+}
+
+// A result: the preview opens with its text; one open already gets it added (dictated in parts).
+function openPreview(result) {
+  const ui = voice.ui;
+  const open = voice.preview && !ui.preview.hidden;
+  if (open) {
+    const sep = ui.area.value && !/\s$/.test(ui.area.value) ? ' ' : '';
+    ui.area.value += sep + result.text;
+    voice.preview.raw.push(result.raw);
+    voice.preview.pieces.push({ id: result.id, text: result.text });
+  } else {
+    ui.area.value = result.text;
+    voice.preview = { raw: [result.raw], pieces: [{ id: result.id, text: result.text }] };
+  }
+  voice.preview.pending = result.pending ? result.id : null;
+  voice.preview.note = null;
+  ui.rawText.textContent = voice.preview.raw.join(' ');
+  ui.preview.hidden = false;
+  grow(ui.area);
+  status();
+  target();
+  ui.area.focus();
+  ui.area.setSelectionRange(ui.area.value.length, ui.area.value.length);
+}
+
+// Claude's version of a piece: put in for the piece's text when that still ends the field, as it
+// came; once edited over, the user's text stands and the preview says so.
+function cleaned(msg) {
+  const preview = voice.preview;
+  if (!preview) return;
+  const piece = preview.pieces.find((p) => p.id === msg.id);
+  if (!piece) return;
+  if (preview.pending === msg.id) preview.pending = null;
+  const area = voice.ui.area;
+  if (msg.failed) preview.note = t('voice.smoothFailed', { why: msg.failed });
+  else if (area.value.endsWith(piece.text)) {
+    area.value = area.value.slice(0, area.value.length - piece.text.length) + msg.text;
+    piece.text = msg.text;
+    preview.note = t('voice.smoothed');
+    grow(area);
+  } else preview.note = t('voice.smoothedEdited');
+  status();
+}
+
+function status() {
+  const preview = voice.preview;
+  voice.ui.state.textContent = preview?.pending ? t('voice.smoothing') : preview?.note || '';
+}
+
+// Which chat the text goes to: the one shown now.
+function target() {
+  const tab = lent.activeTab();
+  const name = tab?.title?.textContent || '';
+  voice.ui.where.textContent = tab ? t('voice.to', { chat: name }) : t('voice.noChat');
+  voice.ui.send.disabled = voice.ui.insert.disabled = !tab;
+}
+
+function previewKeys(ev) {
+  ev.stopPropagation();  // text, not the window's shortcuts
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    closePreview();
+  } else if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault();
+    deliver(!(ev.ctrlKey || ev.metaKey));
+  }
+}
+
+async function deliver(submit) {
+  const text = voice.ui.area.value.trim();
+  if (!text) {
+    closePreview();
+    return;
+  }
+  const tab = lent.activeTab();
+  if (!tab) {
+    lent.toast(t('voice.noChat'));
+    return;
+  }
+  const button = submit ? voice.ui.send : voice.ui.insert;
+  if (await lent.sendToChat(tab, text, { submit, show: true, button })) closePreview();
+}
+
+function closePreview() {
+  voice.preview = null;
+  if (!voice.ui) return;
+  voice.ui.preview.hidden = true;
+  voice.ui.area.value = '';
+  voice.ui.raw.open = false;
+}

@@ -42,6 +42,19 @@ What does something on its own, without a click, that costs money, sends data ou
 | **Worktrees** | on | no new worktrees and no worktrees page; a chat in one already can still merge and remove it |
 | **Committen und pushen** (commit and push) | on | the changes view only shows |
 | **Konnektoren** (connectors) | on | the connectors tab only revokes accesses, it no longer renews or signs in |
+| **Spracheingabe** (voice input) | off, experimental | no microphone button and no voice settings; the host bridge is sent away and not started, its hotkey is free again. See [Voice input](voice.md) |
+| **Diktat von Claude glätten** (smooth dictation with Claude) | off, experimental (`claude -p` for each dictation) | only the rules on this machine clean what was heard |
+
+## Voice input
+
+Shown while the feature *Spracheingabe* is on; see [Voice input](voice.md).
+
+- **Tastenkombination** (key combination): the global hotkey, Ctrl+Alt+Space by default. Click the field and press the new one; letters, digits and space need a modifier, F-keys do not.
+- **Aufnehmen** (record): *Solange gehalten* (while held) or *Umschalten* (toggle).
+- **Sprache** (language): *Automatisch* (German or English, picked for each dictation), German or English.
+- **Modell** (model): `small`, `medium` or `turbo`; one not installed yet says so, with the command that fetches it.
+- **Mikrofon** (microphone): Windows' default, or one of the microphones the bridge reports.
+- **Wörter, die Whisper kennen soll** (words whisper should know): names and terms it should spell right.
 
 ## Where settings are kept
 

@@ -1,0 +1,80 @@
+# Voice input
+
+[← README](../README.md) · [Features](features.md) · [Settings](settings.md) · [Bridges](../bridge/README.md) · **Voice input**
+
+Dictate to a chat instead of typing: hold a key combination (or a chat's microphone button), speak, let go. whisper.cpp turns the speech into text on this machine, rules take out *äh* and words said twice, Claude smooths the rest if you want, and a preview shows the text to check and edit. Enter sends it to the chat.
+
+Off by default, and experimental. Windows (CLIDA on WSL) only, so far.
+
+## Setting it up
+
+1. The tools to build whisper.cpp, once: `sudo apt install cmake g++ git` (on a Mac: `xcode-select --install` and `brew install cmake`).
+2. `clida voice install`. It fetches whisper.cpp at a fixed version and builds it for this machine's CPU, downloads the model the settings name (`small` at first, 190 MB) and the voice detection model (1 MB), and builds the Windows bridge. A few minutes; running it again only does what is missing. `clida voice install --model turbo` fetches another model; `clida voice status` shows what is there.
+3. In CLIDA: *Settings › Features › Spracheingabe* (voice input) on. The bridge starts by itself, and its microphone icon appears in the notification area: green when it is ready.
+
+If Windows denies the microphone, CLIDA says so: allow it in *Settings › Privacy & security › Microphone › Let desktop apps access your microphone*.
+
+## Dictating
+
+- **The hotkey**: Ctrl+Alt+Space by default, held while you speak. It works anywhere in Windows, also when CLIDA is not in front; CLIDA comes to the front when the text is ready.
+- **The button**: the microphone in a chat's header, held while you speak.
+- **Toggle** instead of hold (*Settings › Spracheingabe › Aufnehmen*): press once to begin, once more to end.
+- While recording, a pill at the bottom of the chat shows the level and the time; **Esc** drops the recording. A recording ends by itself after 2 minutes.
+
+The preview names the chat the text goes to: the one shown. In it:
+
+| Key | Does |
+|---|---|
+| Enter | Send to the chat |
+| Shift+Enter | New line |
+| Ctrl+Enter | Put the text into the CLI's prompt without sending it |
+| Esc | Discard it |
+
+*Weiter diktieren* (the microphone in the preview, held) adds another piece to the text. *Wie erkannt* shows what whisper heard before any cleaning.
+
+## Cleaning
+
+Always, on this machine:
+
+- hesitation sounds go: äh, ähm, öhm, hm, mhm; uh, um, erm (*um* only in English: in German it is a word);
+- a word, or two or three, said twice in a row goes once: *ich ich*, *in der in der*;
+- what is said twice on purpose stays: *die Datei, die die Werte hat*, *that that*, *sehr sehr*;
+- tags for noise go (*[BLANK_AUDIO]*, *(Musik)*), and so does what whisper makes up from silence (*Untertitel im Auftrag des ZDF*, *Thanks for watching*).
+
+With the feature *Diktat von Claude glätten* on, Claude (Haiku, `claude -p` without tools) also takes out filler words that may carry meaning (*also*, *halt*, *like*), slips and false starts (keeping the correction in *öffne die … nein, schließ die Datei*), and fixes grammar and punctuation, without adding or rewording anything. The preview shows the text after the rules at once and puts Claude's version in when it comes, unless you edited the text meanwhile. A dictation is mostly an instruction for the chat, which Claude might carry out instead of cleaning it; so its answer is dropped when it is much longer or shorter, holds code that was not dictated, or has many words that were not said. The text after the rules stands then, and the preview says why. Smoothing costs a little for each dictation and sends the text to Anthropic, where it would go next anyway.
+
+## Models
+
+Measured on a Ryzen 5 7600X (6 cores) in WSL, for 5.7 s of German speech:
+
+| Model | Language automatic | Language fixed | Memory | Download |
+|---|---|---|---|---|
+| `small` (default) | 1.3 s | 0.8 s | 390 MB | 190 MB |
+| `medium` | 3.7 s | 2.3 s | 970 MB | 540 MB |
+| `turbo` (large-v3-turbo) | 5.8 s | 3.6 s | 720 MB | 575 MB |
+
+Larger models recognize more exactly, names and terms above all. *Automatisch* picks German or English for each dictation; a fixed language saves that step. Words whisper should know (*Wörter, die Whisper kennen soll*: CLIDA, WSL, Jira, …) help it spell them.
+
+The model stays loaded while it is used and goes after 30 minutes without a dictation; the next one loads it again (a second or three), while you speak.
+
+## Privacy
+
+- Audio stays on this machine. The bridge sends it to the CLIDA server over localhost; nothing stores it, and it is gone once transcribed.
+- Recognized text goes out only with *Diktat von Claude glätten* on, to Anthropic.
+- The bridge registers its hotkey with Windows and learns of no other key. The microphone is open only while recording: Windows' microphone sign shows when.
+- The bridge has a token of its own (`~/.clida/voice/bridge-token`), which opens its channel to the server and nothing else.
+
+## When something does not work
+
+| What you see | What to do |
+|---|---|
+| The microphone button is faded, *Voice-Bridge nicht verbunden* | Click it: the bridge starts. *nicht gebaut*: run `clida voice install` |
+| *Die Spracherkennung ist nicht installiert* | `clida voice install` (with `--model` for another model) |
+| *Die Tastenkombination ist schon belegt* (the icon is amber) | Another program has it: choose another in the settings |
+| *Nur Stille aufgenommen* | The microphone is muted, or another one is the default: choose it in the settings |
+| *Windows verweigert den Zugriff aufs Mikrofon* | Windows' privacy settings, see above |
+| Whisper does not start | `~/.clida/voice/worker.log` says why |
+
+## How it is built
+
+The bridge on Windows only reports its hotkey and records on command; the server decides when a recording starts and ends, keeps the limits, and hands it to whisper.cpp, which runs as a process of its own (`clida-whisper`, built from `clida/voice/native/worker.cpp` against whisper.cpp) and speaks over its stdin and stdout, with no port. See [Bridges](../bridge/README.md), the [protocol](../bridge/PROTOCOL.md) and [For developers](development.md). The licenses of what `clida voice install` fetches are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

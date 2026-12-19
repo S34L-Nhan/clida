@@ -14,7 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import ROOT, ws
 from .app import HttpError, feature_refused
-from .settings import blocked_by, switched_off, tr
+from .settings import blocked_by, effective, switched_off, tr
+from .voice import bridge as voice_bridge
 
 STATIC = ROOT / "static"
 MODULES = ROOT / "node_modules"
@@ -37,6 +38,7 @@ NID = r"(?P<nid>n[0-9a-f]{12})"
 WID = r"(?P<wid>[0-9a-f]{16})"
 UID = r"(?P<uid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"  # a transcript entry
 WINDOW_HEADER = re.compile(r"[0-9a-f]{16}")
+BRIDGE_PATH = "/ws/voice/bridge"
 ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name in [
     ("GET", r"/", "index"),
     ("GET", r"/static/(?P<name>[\w.-]+)", "static"),
@@ -101,6 +103,8 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("DELETE", rf"/api/terminals/{SID}", "stop_terminal"),
     ("POST", rf"/api/terminals/{SID}/prompt", "send_prompt"),
     ("GET", rf"/ws/terminals/{SID}", "attach"),
+    ("GET", r"/ws/voice/events", "voice_events"),
+    ("POST", r"/api/voice/bridge", "voice_start_bridge"),
 ]]
 
 # The routes of features the settings switch off (settings.FEATURES): refused while the feature is
@@ -130,6 +134,8 @@ FEATURE_ROUTES = {
     "push": "commitPush",
     "fork": "fork",
     "rewind_files": "restoreFiles",
+    "voice_events": "voice",
+    "voice_start_bridge": "voice",
 }
 
 
@@ -198,6 +204,8 @@ class Handler(BaseHTTPRequestHandler):
             origin = self.headers.get("Origin")
             if origin is not None and origin not in (f"http://localhost:{self.port}", f"http://127.0.0.1:{self.port}"):
                 return self._send(403, b"forbidden", "text/plain")
+            if method == "GET" and url.path == BRIDGE_PATH:
+                return self._voice_bridge()  # the host bridge: its own token, not the window's cookie
             query = parse_qs(url.query)
             if method == "GET" and url.path == "/" and "ticket" in query:
                 return self._login(query["ticket"][0])
@@ -563,6 +571,41 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             term.detach(sock)
             sock.close()
+
+
+    # -- voice input (clida/voice) ----------------------------------------------------------
+
+    def _websocket(self):
+        """Answer the upgrade and hand back the WebSocket; this connection serves nothing else after."""
+        key = self.headers.get("Sec-WebSocket-Key")
+        if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
+            raise HttpError(400, tr("WebSocket erwartet", "WebSocket expected"))
+        self.send_response(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", ws.accept_value(key))
+        self.end_headers()
+        self.close_connection = True
+        return ws.WebSocket(self.connection, self.rfile)
+
+    def _voice_bridge(self):
+        # A browser always sends Origin with a WebSocket: none here means no web page, whatever it knows.
+        if self.headers.get("Origin") is not None or not voice_bridge.authorized(self.headers.get("Authorization")):
+            return self._send(403, b"forbidden", "text/plain")
+        if not effective(self.desk.settings.snapshot(), "voice"):
+            raise feature_refused("voice")
+        sock = self._websocket()
+        voice_bridge.serve_bridge(sock, self.connection, self.desk.voice)
+
+    def route_voice_start_bridge(self):
+        self._send_json(200, self.desk.voice_bridge.start(force=True))
+
+    def route_voice_events(self):
+        if self.headers.get("Origin") is None:
+            raise HttpError(403, tr("Origin fehlt", "Origin missing"))
+        sock = self._websocket()
+        self.connection.settimeout(None)  # a window may sit quiet for hours
+        voice_bridge.serve_window(sock, self.desk.voice)
 
 
 class Server(ThreadingHTTPServer):

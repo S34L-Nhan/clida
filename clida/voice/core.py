@@ -1,0 +1,450 @@
+"""What happens between a key and a text, the same for every host bridge.
+
+A bridge only reports its hotkey and records on command. The core decides when a recording starts
+and ends (held or toggled, by the hotkey or the window's button), gathers the audio, keeps the
+limits, and hands the recording to the engine and the cleanup. Windows follow along through events:
+
+    state    phase (idle, recording, stopping, processing), the bridge, the hotkey, the engine
+    level    how loud the last audio frame was (dBFS), a few times a second while recording
+    result   what was heard (raw) and the text after the rules; pending: Claude smooths it still
+    cleaned  Claude's version of a result's text, or why there is none (failed)
+    error    something the user should know (code, message in the language set)
+    notice   something that only did not happen (too short, nothing heard, busy)
+
+Messages to the bridge and events for the windows are queued under the lock and sent after it,
+in order, so a slow socket never holds the core.
+"""
+
+import array
+import itertools
+import math
+import sys
+import threading
+import time
+import traceback
+
+from ..settings import effective, tr
+from . import protocol as P
+
+MIN_SECONDS = 0.35  # shorter is a tap, not speech: dropped
+MAX_SECONDS = 120  # a recording ends by itself here
+START_WAIT = 3.0  # seconds for the bridge to confirm a start
+STOP_WAIT = 3.0  # seconds for the bridge to send the rest after a stop
+SILENT_DBFS = -50.0  # no frame louder than this: only silence, not worth transcribing
+LEVEL_EVERY = 0.08  # seconds between level events
+
+MESSAGES = {
+    "no_bridge": ("Die Voice-Bridge ist nicht verbunden.", "The voice bridge is not connected."),
+    "bridge_lost": ("Die Verbindung zur Voice-Bridge brach während der Aufnahme ab; die Aufnahme ist verworfen.",
+                    "The connection to the voice bridge broke during the recording; the recording is dropped."),
+    "mic_denied": ("Windows verweigert den Zugriff aufs Mikrofon (Einstellungen › Datenschutz › Mikrofon).",
+                   "Windows denies access to the microphone (Settings › Privacy › Microphone)."),
+    "mic_missing": ("Kein Mikrofon gefunden.", "No microphone found."),
+    "mic_error": ("Das Mikrofon ließ sich nicht öffnen.", "The microphone could not be opened."),
+    "mic_no_start": ("Die Aufnahme hat nicht begonnen: die Bridge hat nicht geantwortet.",
+                     "The recording did not begin: the bridge did not answer."),
+    "silent": ("Nur Stille aufgenommen. Ist das richtige Mikrofon gewählt und nicht stummgeschaltet?",
+               "Only silence was recorded. Is the right microphone chosen, and not muted?"),
+    "hotkey_taken": ("Die Tastenkombination ist schon von einem anderen Programm belegt.",
+                     "Another program has taken the key combination already."),
+    "hotkey_invalid": ("Die Bridge kann diese Tastenkombination nicht registrieren.",
+                       "The bridge cannot register this key combination."),
+    "engine_missing": ("Die Spracherkennung ist nicht installiert (clida voice install).",
+                       "Speech recognition is not installed (clida voice install)."),
+    "transcribe_failed": ("Die Spracherkennung schlug fehl.", "Speech recognition failed."),
+}
+
+
+class EngineMissing(Exception):
+    """whisper.cpp or a model is not there: `clida voice install` brings it."""
+
+
+class EngineError(Exception):
+    """The engine failed on this recording."""
+
+
+class CleanupError(Exception):
+    """Claude did not smooth the text; the text after the rules stands."""
+
+
+def level_dbfs(pcm: bytes) -> float:
+    """How loud PCM (s16le) is: its RMS in dB below full scale; -120 for nothing."""
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) - len(pcm) % 2])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    if not samples:
+        return -120.0
+    rms = math.sqrt(sum(s * s for s in samples) / len(samples))
+    return round(max(-120.0, 20 * math.log10(rms / 32768)) if rms else -120.0, 1)
+
+
+class Utterance:
+    def __init__(self, uid: int, source: str, now: float, limit: int):
+        self.id, self.source, self.began, self.limit = uid, source, now, limit
+        self.pcm = bytearray()
+        self.next_seq = 0
+        self.confirmed = False  # the bridge said rec.started
+        self.stop_sent = None  # when rec.stop went out
+        self.loudest = -120.0
+
+    @property
+    def seconds(self) -> float:
+        return len(self.pcm) / P.BYTES_PER_SECOND
+
+
+class VoiceCore:
+    """settings: returns the settings' values (Settings.snapshot). engine: transcribe(pcm, language,
+    prompt) -> {"text", "language"}, status() -> dict, warm(). cleaner: rules(text, language) -> str,
+    hallucination(text) -> bool, claude(text, language) -> str. spawn runs the processing of a
+    recording (a thread; tests run it at once)."""
+
+    def __init__(self, settings, engine, cleaner, clock=time.monotonic, spawn=None):
+        self._settings = settings
+        self._engine = engine
+        self._cleaner = cleaner
+        self._clock = clock
+        self._spawn = spawn or (lambda fn, *args: threading.Thread(target=fn, args=args, name="voice-process",
+                                                                    daemon=True).start())
+        self._lock = threading.RLock()
+        self._deliver = threading.RLock()  # a recording processed at once (tests) flushes inside a flush
+        self._outbox = []
+        self._subscribers = []
+        self._link = None  # the bridge connected now
+        self._bridge = {}  # what it told about itself
+        self._phase = "idle"
+        self._utt = None
+        self._ids = itertools.count(1)
+        self._last_level = 0.0
+
+    # -- reading ----------------------------------------------------------------------------
+
+    def enabled(self) -> bool:
+        return effective(self._settings(), "voice")
+
+    def config(self) -> dict:
+        """What a bridge needs to know of the settings."""
+        values = self._settings()
+        return {"hotkey": values.get("voiceHotkey") or P.HOTKEY_DEFAULT, "device": values.get("voiceMicrophone") or "",
+                "max_seconds": MAX_SECONDS}
+
+    def bridge_connected(self) -> bool:
+        return self._link is not None
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return self._state()
+
+    def _state(self) -> dict:
+        values = self._settings()
+        bridge = {"connected": self._link is not None, **self._bridge}
+        try:
+            engine = self._engine.status()
+        except Exception:
+            traceback.print_exc()
+            engine = {"installed": False}
+        return P.message("state", enabled=effective(values, "voice"), phase=self._phase,
+                         source=self._utt.source if self._utt else None, bridge=bridge,
+                         hotkey=values.get("voiceHotkey") or P.HOTKEY_DEFAULT, mode=values.get("voiceMode", "hold"),
+                         smoothing=effective(values, "voiceCleanup"), engine=engine)
+
+    # -- the windows ------------------------------------------------------------------------
+
+    def subscribe(self, deliver):
+        """deliver(event) gets every event from now on; the current state first. Returns a function
+        that ends it."""
+        with self._lock:
+            self._subscribers.append(deliver)
+            self._outbox.append(("one", deliver, self._state()))
+        self._flush()
+
+        def unsubscribe():
+            with self._lock:
+                if deliver in self._subscribers:
+                    self._subscribers.remove(deliver)
+        return unsubscribe
+
+    def button(self, state: str):
+        self._key("button", state)
+
+    def cancel(self):
+        """The window dropped the recording (Esc): nothing of it is transcribed."""
+        with self._lock:
+            if self._utt and self._phase in ("recording", "stopping"):
+                self._to_bridge(P.message("rec.cancel", id=self._utt.id))
+                self._utt, self._phase = None, "idle"
+                self._event(self._state())
+        self._flush()
+
+    # -- the bridge -------------------------------------------------------------------------
+
+    def attach(self, link, hello: dict, version: int):
+        """A bridge said hello: it is the one from now on; one before it is closed."""
+        with self._lock:
+            old, self._link = self._link, link
+            if old is not None:
+                self._outbox.append(("close", old, P.CLOSE_REPLACED, "replaced"))
+                self._drop("bridge_lost")
+            self._bridge = {"os": hello["os"], "version": hello["version"], "protocol": version}
+            self._outbox.append(("bridge", link, P.message("welcome", protocol=version, config=self.config())))
+            self._event(self._state())
+        self._flush()
+
+    def detach(self, link):
+        with self._lock:
+            if self._link is not link:
+                return
+            self._link, self._bridge = None, {}
+            self._drop("bridge_lost")
+            self._event(self._state())
+        self._flush()
+
+    def bridge_status(self, msg: dict):
+        with self._lock:
+            self._bridge.update({key: value for key, value in msg.items() if key != "type"})
+            self._event(self._state())
+            if msg.get("hotkey") in ("taken", "invalid"):
+                self._error(f"hotkey_{msg['hotkey']}")
+        self._flush()
+
+    def bridge_error(self, msg: dict):
+        """The bridge could not do what it should; a recording it was making is gone."""
+        with self._lock:
+            code = msg["code"] if msg["code"] in MESSAGES else None
+            if self._utt and self._phase in ("recording", "stopping"):
+                self._utt, self._phase = None, "idle"
+                self._event(self._state())
+            if code:
+                self._error(code)
+            else:
+                self._event(P.message("error", code=msg["code"], message=msg.get("message") or msg["code"]))
+        self._flush()
+
+    def hotkey(self, state: str):
+        self._key("hotkey", state)
+
+    def rec_started(self, uid: int):
+        with self._lock:
+            if self._utt and self._utt.id == uid:
+                self._utt.confirmed = True
+
+    def audio(self, uid: int, seq: int, pcm: bytes):
+        """A frame of the recording. Frames of one cancelled or dropped come late and are ignored;
+        a gap in the sequence is a broken bridge (ProtocolError)."""
+        with self._lock:
+            utt = self._utt
+            if not utt or utt.id != uid or self._phase not in ("recording", "stopping"):
+                return
+            if seq != utt.next_seq:
+                raise P.ProtocolError(f"audio: frame {seq}, expected {utt.next_seq}")
+            utt.next_seq += 1
+            utt.confirmed = True
+            room = utt.limit - len(utt.pcm)
+            utt.pcm += pcm[:max(0, room)]
+            level = level_dbfs(pcm)
+            utt.loudest = max(utt.loudest, level)
+            now = self._clock()
+            if now - self._last_level >= LEVEL_EVERY:
+                self._last_level = now
+                self._event(P.message("level", db=level))
+            if len(pcm) >= room and self._phase == "recording":
+                self._event(P.message("notice", code="too_long"))
+                self._stop()
+        self._flush()
+
+    def rec_ended(self, uid: int, frames: int, reason: str = ""):
+        """The bridge sent all of a recording (after rec.stop, or on its own: reason says why)."""
+        with self._lock:
+            utt = self._utt
+            if not utt or utt.id != uid or self._phase not in ("recording", "stopping"):
+                return
+            if frames != utt.next_seq:
+                raise P.ProtocolError(f"rec.ended: {frames} frames said, {utt.next_seq} came")
+            if reason == "error":
+                self._utt, self._phase = None, "idle"
+                self._event(self._state())
+            else:
+                self._finish()
+        self._flush()
+
+    def tick(self):
+        """Now and then (the bridge's heartbeat): what the bridge did not do in time."""
+        with self._lock:
+            utt, now = self._utt, self._clock()
+            if utt and self._phase == "stopping" and now - utt.stop_sent > STOP_WAIT:
+                self._finish()  # what came is what there is
+            elif utt and self._phase == "recording":
+                if not utt.confirmed and now - utt.began > START_WAIT:
+                    self._to_bridge(P.message("rec.cancel", id=utt.id))
+                    self._utt, self._phase = None, "idle"
+                    self._error("mic_no_start")
+                    self._event(self._state())
+                elif now - utt.began > MAX_SECONDS + STOP_WAIT:
+                    self._stop()
+        self._flush()
+
+    def settings_changed(self):
+        """The settings changed: a bridge gets its new config, or is sent away if voice is off now."""
+        with self._lock:
+            if self._link is not None:
+                if self.enabled():
+                    self._to_bridge(P.message("config", config=self.config()))
+                else:
+                    self._to_bridge(P.message("bye", reason="disabled"))
+                    self._outbox.append(("close", self._link, 1000, "disabled"))
+            self._event(self._state())
+        self._flush()
+
+    def shutdown(self, reason: str = "shutdown"):
+        """The server stops ("shutdown": the bridge quits) or restarts ("restart": it comes back)."""
+        with self._lock:
+            if self._link is not None:
+                self._to_bridge(P.message("bye", reason=reason))
+                self._outbox.append(("close", self._link, 1001, reason))
+        self._flush()
+
+    # -- inside, with the lock held ---------------------------------------------------------
+
+    def _key(self, source: str, state: str):
+        with self._lock:
+            if not self.enabled():
+                return
+            toggle = self._settings().get("voiceMode") == "toggle"
+            if state == "down":
+                if self._phase == "idle":
+                    self._start(source)
+                elif self._phase == "recording" and toggle:
+                    self._stop()
+                elif self._phase == "processing":
+                    self._event(P.message("notice", code="busy"))
+            elif not toggle and self._phase == "recording" and self._utt.source == source:
+                self._stop()
+        self._flush()
+
+    def _start(self, source: str):
+        if self._link is None:
+            self._error("no_bridge")
+            return
+        uid = next(self._ids) % P.ID_MAX + 1  # 1 to 65535, then again
+        self._utt = Utterance(uid, source, self._clock(), MAX_SECONDS * P.BYTES_PER_SECOND)
+        self._phase = "recording"
+        self._to_bridge(P.message("rec.start", id=uid))
+        self._outbox.append(("warm",))  # the model loads while the user speaks
+        self._event(self._state())
+
+    def _stop(self):
+        self._utt.stop_sent = self._clock()
+        self._phase = "stopping"
+        self._to_bridge(P.message("rec.stop", id=self._utt.id))
+        self._event(self._state())
+
+    def _finish(self):
+        utt, self._utt = self._utt, None
+        self._phase = "processing"
+        self._event(self._state())
+        self._outbox.append(("process", utt))
+
+    def _drop(self, code: str):
+        """A recording that cannot be finished (the bridge went): gone, and the user is told."""
+        if self._utt and self._phase in ("recording", "stopping"):
+            self._utt, self._phase = None, "idle"
+            self._error(code)
+
+    def _to_bridge(self, msg: dict):
+        if self._link is not None:
+            self._outbox.append(("bridge", self._link, msg))
+
+    def _event(self, event: dict):
+        self._outbox.append(("all", event))
+
+    def _error(self, code: str):
+        self._event(P.message("error", code=code, message=tr(*MESSAGES[code])))
+
+    def _flush(self):
+        """Send what is queued, in order; one thread at a time."""
+        with self._deliver:
+            while True:
+                with self._lock:
+                    if not self._outbox:
+                        return
+                    item, subscribers = self._outbox.pop(0), list(self._subscribers)
+                kind = item[0]
+                try:
+                    if kind == "bridge":
+                        item[1].send(item[2])
+                    elif kind == "close":
+                        item[1].close(item[2], item[3])
+                    elif kind == "one":
+                        item[1](item[2])
+                    elif kind == "all":
+                        for deliver in subscribers:
+                            deliver(item[1])
+                    elif kind == "process":
+                        self._spawn(self._process, item[1])
+                    elif kind == "warm":
+                        self._engine.warm()
+                except OSError:
+                    pass  # a socket that went: its reader notices and detaches
+                except Exception:
+                    traceback.print_exc()
+
+    # -- the processing of a recording (a thread of its own) ---------------------------------
+
+    def _process(self, utt: Utterance):
+        try:
+            self._transcribe(utt)
+        finally:
+            with self._lock:
+                if self._phase == "processing":
+                    self._phase = "idle"
+                    self._event(self._state())
+            self._flush()
+
+    def _transcribe(self, utt: Utterance):
+        if utt.seconds < MIN_SECONDS:
+            return self._tell(P.message("notice", code="too_short"))
+        if utt.loudest < SILENT_DBFS:
+            return self._tell_error("silent")
+        values = self._settings()
+        language = values.get("voiceLanguage", "auto")
+        try:
+            heard = self._engine.transcribe(bytes(utt.pcm), language, values.get("voiceVocabulary") or "")
+        except EngineMissing as e:
+            return self._tell_error("engine_missing", str(e))
+        except EngineError as e:
+            return self._tell_error("transcribe_failed", str(e))
+        except Exception as e:
+            traceback.print_exc()
+            return self._tell_error("transcribe_failed", str(e))
+        raw = (heard.get("text") or "").strip()
+        language = heard.get("language") or language
+        if not raw or self._cleaner.hallucination(raw):
+            return self._tell(P.message("notice", code="nothing_heard"))
+        text = self._cleaner.rules(raw, language)
+        smooth = effective(values, "voiceCleanup")
+        with self._lock:
+            self._phase = "idle"  # the next recording may begin while Claude smooths this one
+            self._event(P.message("result", id=utt.id, raw=raw, text=text, language=language,
+                                  seconds=round(utt.seconds, 1), pending=smooth))
+            self._event(self._state())
+            if utt.source == "hotkey":
+                self._to_bridge(P.message("focus"))  # the preview waits in CLIDA's window: bring it up
+        self._flush()
+        if not smooth:
+            return
+        try:
+            self._tell(P.message("cleaned", id=utt.id, text=self._cleaner.claude(text, language)))
+        except CleanupError as e:
+            self._tell(P.message("cleaned", id=utt.id, failed=str(e)))
+        except Exception as e:
+            traceback.print_exc()
+            self._tell(P.message("cleaned", id=utt.id, failed=str(e)))
+
+    def _tell(self, event: dict):
+        with self._lock:
+            self._event(event)
+        self._flush()
+
+    def _tell_error(self, code: str, detail: str = ""):
+        message = tr(*MESSAGES[code]) + (f" {detail}" if detail else "")
+        self._tell(P.message("error", code=code, message=message))

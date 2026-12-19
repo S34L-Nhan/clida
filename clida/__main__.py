@@ -61,6 +61,8 @@ def main():
     desk = Desk(_claude_binary())
     server = make_server(desk, _token(), args.host, args.port)
     (STATE_DIR / "server.pid").write_text(str(os.getpid()))
+    desk.voice_bridge.port = args.port
+    desk.voice_bridge.start_soon()  # the host bridge, if voice input is on
     threading.Thread(target=desk.index.scan, name="initial-scan", daemon=True).start()
 
     def stop(signum, frame):
@@ -73,6 +75,8 @@ def main():
     try:
         server.serve_forever()
     finally:
+        desk.voice.shutdown()  # the host bridge quits; the next server starts a new one
+        desk.voice_engine.stop()
         desk.terminals.shutdown()
         server.server_close()
         try:

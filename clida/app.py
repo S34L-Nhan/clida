@@ -25,6 +25,10 @@ from .notes import BODY_MAX, PREVIEW_MAX, Notes
 from .search import Search
 from .settings import Settings, blocked_by, effective, feature_table, tr
 from .terminals import UPLOADS, Terminals, child_env
+from .voice import launch as voice_launch
+from .voice.cleanup import Cleaner
+from .voice.core import VoiceCore
+from .voice.engine import Engine
 from .worktrees import WorktreeError, Worktrees
 
 UPLOAD_LIMIT = 50 * 1024 * 1024
@@ -155,6 +159,10 @@ class Desk:
         self.worktrees = Worktrees()
         self.search = Search()
         self.keybindings = Keybindings()
+        # Voice input (clida/voice): the core, its whisper.cpp worker, and the host bridge it starts.
+        self.voice_engine = Engine(self.settings.snapshot)
+        self.voice = VoiceCore(self.settings.snapshot, self.voice_engine, Cleaner(claude, NO_TOOLS))
+        self.voice_bridge = voice_launch.Launcher(self.settings.snapshot, self.voice.bridge_connected)
         self._status_seq = itertools.count(1)
         self._rewinding = set()  # chats whose files the CLI is putting back now
         self._rewinding_lock = threading.Lock()
@@ -1588,6 +1596,8 @@ class Desk:
                 raise HttpError(400, tr("Ungültige Einstellung: ", "Invalid setting: ") + str(e))
             except OSError as e:
                 raise HttpError(500, tr("Einstellungen ließen sich nicht speichern: ", "Could not save the settings: ") + str(e))
+            self.voice.settings_changed()
+            self.voice_bridge.start_soon()  # switched on: its bridge comes
             if effective(settings, "autoSort") != before:
                 # Switched on, it takes the chats begun from now on; those before are the button's. Also
                 # when the sorting itself comes back: the chats begun while it was off are not for it.

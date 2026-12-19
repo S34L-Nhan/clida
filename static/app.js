@@ -6,6 +6,7 @@ import DOMPurify from '/vendor/purify.es.mjs';
 import hljs from '/vendor/highlight.mjs';
 import { htmlToMarkdown } from '/static/paste.js';
 import { LANGUAGES, language, locale, setLanguage, t } from '/static/i18n.js';
+import { initVoice, labelVoice, micButton, voiceState, voiceSwitched } from '/static/voice.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -32,6 +33,7 @@ const ICONS = {
   restore: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 5v5h5"/></svg>',
   pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>',
   note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v10l-6 6H5z"/><path d="M13 20v-6h6"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>',
   memory: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM9 11h6M9 15h4"/></svg>',
   paperclip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>',
@@ -1236,7 +1238,8 @@ function buildView(tab) {
   const moveBtn = el('button', 'icon-btn f-worktrees');
   moveBtn.append(icon('branch'));
   moveBtn.onclick = () => openMoveDialog(tab);
-  actions.append(refresh, noteBtn, attach, moveBtn, resume, stop);
+  const micBtn = micButton();  // voice input, held to talk (static/voice.js)
+  actions.append(refresh, noteBtn, attach, micBtn, moveBtn, resume, stop);
   head.append(titleBox, widthCtl, seg, actions);
 
   const body = el('div', 'view-body');
@@ -4122,6 +4125,12 @@ let compactInstructions = null;
 const AUTO_COMPACT = ['auto', '100000', '150000', '200000', '300000', '500000', '1000000'];
 const defaultInstructions = () => state.settingsDefaults?.compactInstructions || '';
 
+// Voice input's settings, as the server holds them (null: the default).
+const voiceSettings = { voiceHotkey: null, voiceMode: 'hold', voiceLanguage: 'auto', voiceModel: 'small',
+  voiceMicrophone: null, voiceVocabulary: null };
+const voiceItem = (key, rest) => ({ key, label: `settings.${key}`, hint: `settings.${key}Hint`,
+  value: () => voiceSettings[key], apply: (value) => { voiceSettings[key] = value; }, ...rest });
+
 const SETTINGS = [
   {
     section: 'settings.general',
@@ -4147,6 +4156,32 @@ const SETTINGS = [
         // The default text stays unset, so it follows the language; an emptied field means none.
         stored: (text) => (text.trim() === defaultInstructions().trim() ? null : text.trim()),
         apply: (value) => { compactInstructions = value; } },
+    ],
+  },
+  {
+    // Voice input (static/voice.js; the server applies them, see clida/voice). Shown while it is on.
+    section: 'settings.voice',
+    cls: 'f-voice',
+    items: [
+      voiceItem('voiceHotkey', { kind: 'hotkey', value: () => voiceSettings.voiceHotkey ?? 'ctrl+alt+space' }),
+      voiceItem('voiceMode', { choices: () => ['hold', 'toggle'].map((mode) => [mode, t(`voice.mode.${mode}`)]) }),
+      voiceItem('voiceLanguage', { choices: () => ['auto', 'de', 'en'].map((lang) => [lang, t(`voice.lang.${lang}`)]) }),
+      voiceItem('voiceModel', {
+        choices: () => ['small', 'medium', 'turbo'].map((model) => [model, t(`voice.model.${model}`)]),
+        note: () => (voiceState() && voiceState().engine && !voiceState().engine.installed
+          ? t('voice.installNote', { model: voiceSettings.voiceModel }) : null),
+      }),
+      voiceItem('voiceMicrophone', {
+        choices: () => {
+          const devices = voiceState()?.bridge?.devices || [];
+          const chosen = voiceSettings.voiceMicrophone;
+          return [['', t('voice.micDefault')], ...[...devices, ...(chosen && !devices.includes(chosen) ? [chosen] : [])]
+            .map((name) => [name, name])];
+        },
+        value: () => voiceSettings.voiceMicrophone ?? '',
+      }),
+      voiceItem('voiceVocabulary', { kind: 'text', max: 500, value: () => voiceSettings.voiceVocabulary ?? '',
+        stored: (text) => text.trim() || null }),
     ],
   },
   {
@@ -4215,6 +4250,7 @@ function applyFeature(key, value) {
   const was = features[key];
   features[key] = value;
   paintFeatures();
+  if (key === 'voice') voiceSwitched();  // also on the first load: connects its events
   if (was === undefined || was === value) return;  // the first load: nothing is drawn from it yet
   // What is drawn from data loaded only while on: the chats' bars, the start page, the hint to keep chats.
   for (const tab of state.tabs) renderContextBar(tab);
@@ -4373,7 +4409,7 @@ function renderSettings() {
 
 function renderSettingGroups(body, groups) {
   body.replaceChildren(...groups.map((group) => {
-    const section = el('section', 'settings-section');
+    const section = el('section', `settings-section ${group.cls || ''}`.trim());
     section.append(el('h3', '', t(group.section)));
     for (const item of group.items) {
       const text = el('div', 'settings-text');
@@ -4390,6 +4426,10 @@ function renderSettingGroups(body, groups) {
       if (note) text.append(el('p', 'settings-hint settings-warn', note));
       if (item.kind === 'text') {
         section.append(textSetting(item, text));
+        continue;
+      }
+      if (item.kind === 'hotkey') {
+        section.append(hotkeySetting(item, text));
         continue;
       }
       const select = el('select');
@@ -4433,6 +4473,54 @@ function textSetting(item, text) {
   const row = el('div', 'settings-row settings-row-text');
   row.append(head, area);
   return row;
+}
+
+// A setting that is a key combination: focus the field and press it; "Standard" puts the default
+// back. Only keys a host bridge can register (clida/voice/protocol.py checks again).
+function hotkeySetting(item, text) {
+  const input = el('input', 'settings-hotkey');
+  input.id = `setting-${item.key}`;
+  input.readOnly = true;
+  const show = () => { input.value = keyLabel(String(item.value()).replace(/\bwin\b/, 'cmd')); };
+  show();
+  input.onfocus = () => {
+    input.value = '';
+    input.placeholder = t('voice.pressKeys');
+  };
+  input.onblur = show;
+  input.onkeydown = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.key === 'Escape' || ev.key === 'Tab') {
+      input.blur();
+      return;
+    }
+    const combo = hotkeyOf(ev);
+    if (!combo) return;  // a modifier alone, so far
+    input.blur();
+    saveSetting(item, { value: combo });
+  };
+  const reset = el('button', 'btn', t('settings.reset'));
+  reset.onclick = () => saveSetting(item, { value: null });
+  const controls = el('div', 'settings-hotkey-box');
+  controls.append(input, reset);
+  const row = el('div', 'settings-row');
+  row.append(text, controls);
+  return row;
+}
+
+const HOTKEY_NAMED = { Space: 'space', Insert: 'insert', Delete: 'delete', Home: 'home', End: 'end', PageUp: 'pageup',
+  PageDown: 'pagedown', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Pause: 'pause',
+  ScrollLock: 'scrolllock' };
+// A key event as a hotkey ("ctrl+alt+space"), by the key's place on the keyboard; null for a key
+// a bridge cannot register, or a modifier alone.
+function hotkeyOf(ev) {
+  const code = ev.code || '';
+  const key = /^Key[A-Z]$/.test(code) ? code.slice(3).toLowerCase()
+    : /^Digit[0-9]$/.test(code) ? code.slice(5)
+      : /^F([1-9]|1[0-9]|2[0-4])$/.test(code) ? code.toLowerCase() : HOTKEY_NAMED[code];
+  if (!key) return null;
+  return [ev.ctrlKey && 'ctrl', ev.altKey && 'alt', ev.shiftKey && 'shift', ev.metaKey && 'win', key].filter(Boolean).join('+');
 }
 
 // One save at a time, in order: arrow keys in a select fire a change per step, and answers that
@@ -4479,6 +4567,7 @@ function applyLanguage(lang) {
   setLanguage(lang);
   store.set('language', language());
   translatePage();
+  labelVoice();
   refreshSettingDefaults();
   for (const tab of state.tabs) {
     labelView(tab);
@@ -6815,6 +6904,7 @@ async function start() {
   }
   state.claimed = true;
   wire();
+  initVoice({ api, toast, el, icon, activeTab, sendToChat, feature, keyLabel });
   if (store.get('collapsed', false)) {
     $('#app').classList.add('collapsed');
     $('.sidebar').inert = true;

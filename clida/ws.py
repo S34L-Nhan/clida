@@ -108,9 +108,9 @@ class WebSocket:
     def send_json(self, obj):
         self._send(OP_TEXT, json.dumps(obj).encode())
 
-    def close(self):
+    def close(self, code: int = 1000, reason: str = ""):
         if not self.closed:
-            self._send_quietly(OP_CLOSE, struct.pack("!H", 1000))
+            self._send_quietly(OP_CLOSE, struct.pack("!H", code) + reason.encode()[:120])
             self.closed = True
 
     def abort(self):

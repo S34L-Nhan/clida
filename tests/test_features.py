@@ -25,7 +25,7 @@ class Table(unittest.TestCase):
             self.assertEqual(settings.SCHEMA[name], {"choices": ("on", "off"), "default": spec["default"]})
             self.assertIn(spec.get("requires"), (None, *settings.FEATURES), name)
         off = {name for name, spec in settings.FEATURES.items() if spec["default"] == "off"}
-        self.assertEqual(off, {"autoSort", "restoreFiles", "gitlab"})
+        self.assertEqual(off, {"autoSort", "restoreFiles", "gitlab", "voice", "voiceCleanup"})
         self.assertLessEqual({n for n, s in settings.FEATURES.items() if s.get("experimental")}, off,
                              "an experimental feature starts off")
 
@@ -243,9 +243,9 @@ class Http(unittest.TestCase):
     def test_the_page_comes_with_what_is_off(self):
         # Marked as it is sent: the controls of switched-off features never show for a moment.
         off = lambda: re.search(rb'<html data-off="([^"]*)" ', self.ask("GET", "/", raw=True)[1]).group(1).decode().split()
-        self.assertEqual(off(), ["autoSort", "restoreFiles", "gitlab"])
+        self.assertEqual(off(), ["autoSort", "restoreFiles", "gitlab", "voice", "voiceCleanup"])
         self.ask("PUT", "/api/settings", {"startPage": "off", "gitlab": "on"})
-        self.assertEqual(off(), ["startPage", "standupSummary", "autoSort", "restoreFiles"])
+        self.assertEqual(off(), ["startPage", "standupSummary", "autoSort", "restoreFiles", "voice", "voiceCleanup"])
 
     def test_refused_and_back(self):
         status, data = self.ask("GET", "/api/settings")
