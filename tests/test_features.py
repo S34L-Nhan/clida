@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from tests import support as S
-from clida import ROOT, settings, storage, transcripts, web
+from clida import ROOT, mrs, settings, storage, transcripts, web
 from clida.app import Desk, HttpError
 
 TOKEN = "t" * 32
@@ -116,12 +116,24 @@ class Stored(unittest.TestCase):
         s.update({"fork": "off"})
         s.update({"fork": "on"})
         self.assertEqual(s.revision, 2)
+        values, revision = s.revisioned()
+        self.assertEqual((values["fork"], revision), ("on", 2))
+        self.assertTrue(s.chosen("fork"))
+        self.assertFalse(s.chosen("gitlab"))
+
+
+def no_glab(test, hosts=()):
+    """Which GitLabs glab is signed in to, as the test says, not as this machine has it."""
+    patcher = mock.patch.object(mrs, "signed_in_hosts", return_value=hosts)
+    patcher.start()
+    test.addCleanup(patcher.stop)
 
 
 class Server(unittest.TestCase):
     def setUp(self):
         S.reset()
         fresh_settings_file(self)
+        no_glab(self)
         self.desk = Desk("claude")
         # The sort thread runs on with this desk: it must not sort with a real CLI later.
         self.addCleanup(lambda: self.desk.settings.update({"autoSort": "off"}))
@@ -142,6 +154,28 @@ class Server(unittest.TestCase):
         with mock.patch("clida.connectors.gitlab_revoke", return_value={"was_valid": True}) as revoke:
             self.assertEqual(self.desk.connector_action("gitlab", "revoke", {"host": "gitlab.example.org"}), {"was_valid": True})
         revoke.assert_called_once()
+
+    def test_gitlab_off_said_once_to_who_uses_it(self):
+        self.assertEqual(self.desk.get_settings()["notices"], [], "no glab sign-in: nothing to tell")
+        with mock.patch.object(mrs, "signed_in_hosts", return_value=("gitlab.example.org",)):
+            self.assertEqual(self.desk.get_settings()["notices"], ["gitlabOff"])
+            self.desk.update_settings({"gitlab": "off"})  # chosen now, if only to keep it off
+            self.assertEqual(self.desk.get_settings()["notices"], [])
+
+    def test_answer_of_a_change_is_whole(self):
+        # The same as GET: the window takes it over, the features table and the revision with it.
+        answer = self.desk.update_settings({"fork": "off"})
+        self.assertEqual(set(answer), {"settings", "defaults", "features", "revision", "notices"})
+        self.assertEqual((answer["settings"]["fork"], answer["revision"]), ("off", self.desk.settings.revision))
+
+    def test_sort_time_not_saved_still_a_change(self):
+        # The settings are stored and in force; only the library could not save its time.
+        with mock.patch.object(self.desk.library, "set_sort_since", side_effect=OSError("disk full")):
+            log = io.StringIO()
+            with contextlib.redirect_stderr(log):
+                answer = self.desk.update_settings({"autoSort": "on"})
+        self.assertEqual(answer["settings"]["autoSort"], "on")
+        self.assertIn("disk full", log.getvalue())
 
     def test_failed_save_is_an_error_of_its_own(self):
         with mock.patch.object(storage, "save", side_effect=OSError("disk full")):
@@ -187,6 +221,7 @@ class Http(unittest.TestCase):
     def setUp(self):
         S.reset()
         fresh_settings_file(self)
+        no_glab(self)
         self.desk = Desk("claude")
         self.addCleanup(lambda: self.desk.settings.update({"autoSort": "off"}))
         self.server = web.make_server(self.desk, TOKEN, "127.0.0.1", 0)
@@ -194,16 +229,23 @@ class Http(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
-    def ask(self, method, path, body=None):
+    def ask(self, method, path, body=None, raw=False):
         connection = http.client.HTTPConnection(*self.server.server_address, timeout=10)
         headers = {"Cookie": f"clida_token={TOKEN}", "Host": "localhost:0"}  # the port the server was told
         if body is not None:
             headers["Content-Type"] = "application/json"
         connection.request(method, path, json.dumps(body) if body is not None else None, headers)
         answer = connection.getresponse()
-        data = json.loads(answer.read() or b"null")
+        data = answer.read() if raw else json.loads(answer.read() or b"null")
         connection.close()
         return answer.status, data
+
+    def test_the_page_comes_with_what_is_off(self):
+        # Marked as it is sent: the controls of switched-off features never show for a moment.
+        off = lambda: re.search(rb'<html data-off="([^"]*)" ', self.ask("GET", "/", raw=True)[1]).group(1).decode().split()
+        self.assertEqual(off(), ["autoSort", "restoreFiles", "gitlab"])
+        self.ask("PUT", "/api/settings", {"startPage": "off", "gitlab": "on"})
+        self.assertEqual(off(), ["startPage", "standupSummary", "autoSort", "restoreFiles"])
 
     def test_refused_and_back(self):
         status, data = self.ask("GET", "/api/settings")
@@ -274,7 +316,8 @@ class Window(unittest.TestCase):
             for f in settings.feature_table():
                 self.assertLessEqual({f"feat.{f['key']}", f"feat.{f['key']}Hint", f"feat.{f['group']}"}, keys)
             self.assertLessEqual({"feat.on", "feat.off", "feat.experimental", "feat.needs", "feat.refused",
-                                  "feat.switchOff", "feat.keepChatsOffTitle", "feat.keepChatsOffText", "conn.offHint"}, keys)
+                                  "feat.switchOff", "feat.keepChatsOffTitle", "feat.keepChatsOffText", "conn.offHint",
+                                  "feat.unavailable", "notice.gitlabOff", "notice.enable", "notice.ok"}, keys)
 
     def test_each_class_has_its_rule(self):
         css = (ROOT / "static" / "app.css").read_text()

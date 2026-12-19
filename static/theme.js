@@ -16,10 +16,4 @@
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem('desk.theme')); } catch { /* storage unavailable */ }
   window.clidaTheme(saved);
-  // The features switched off when the page was last open (app.js, paintFeatures): their controls
-  // stay hidden until the server's settings are in, instead of showing for a moment.
-  try {
-    const off = JSON.parse(localStorage.getItem('desk.featuresOff'));
-    if (typeof off === 'string') document.documentElement.dataset.off = off;
-  } catch { /* storage unavailable */ }
 })();

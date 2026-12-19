@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import ROOT, ws
 from .app import HttpError, feature_refused
-from .settings import blocked_by, tr
+from .settings import blocked_by, switched_off, tr
 
 STATIC = ROOT / "static"
 MODULES = ROOT / "node_modules"
@@ -309,7 +309,15 @@ class Handler(BaseHTTPRequestHandler):
     # -- routes -----------------------------------------------------------------------------
 
     def route_index(self):
-        self._file(STATIC / "index.html")
+        # The features switched off go on <html> as the page comes (data-off, see app.css): their
+        # controls never show for a moment before the window has loaded the settings.
+        try:
+            page = (STATIC / "index.html").read_text()
+        except OSError:
+            raise HttpError(404, tr("Nicht gefunden", "Not found"))
+        off = " ".join(switched_off(self.desk.settings.snapshot()))
+        page = page.replace("<html ", f'<html data-off="{off}" ', 1)
+        self._send(200, page.encode(), "text/html; charset=utf-8")
 
     def route_static(self, name):
         if name.startswith("."):

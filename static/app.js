@@ -232,7 +232,8 @@ async function api(method, path, body, { timeout = 0, signal = null } = {}) {
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
     const off = data?.code === 'feature_off';
-    if (off) reloadSettings();  // the window thought it on: its switches are stale
+    // The window thought it on: its switches are stale. Several refusals at once load them once.
+    if (off && Date.now() - (state.settingsTried || 0) > 2000) reloadSettings();
     const err = new Error(staleServer(res.status, data) ? t('restartNeeded')
       : off && data.feature ? t('feat.refused', { name: t(`feat.${data.feature}`) }) : data?.error || `HTTP ${res.status}`);
     err.status = res.status;
@@ -1612,7 +1613,7 @@ function askNotifyPermission() {
     Notification.requestPermission().catch(() => {}).finally(() => {
       state.notifyAsking = false;
       // Its hint says whether they are allowed now; the focus stays on the setting.
-      if ($('#settings-dialog').open) renderSettings();  // keeps the focus where it is
+      if ($('#settings-dialog').open && !document.activeElement?.matches('.settings-area')) renderSettings();
       askNotifyPermission();  // dismissed: still "default"
     });
   };
@@ -4164,13 +4165,13 @@ const SETTINGS = [
 // Features, switched on and off in the settings' features tab. Which there are, their defaults,
 // groups, what each requires and which are experimental is the server's table (FEATURES in
 // clida/settings.py, sent with GET /api/settings); the server also refuses a feature's routes while
-// it is off. Off puts the name into data-off on <html> (theme.js puts the last one there before the
-// page paints, see paintFeatures), and app.css hides the elements of class f-<name>; what would load
-// data on its own asks feature() first.
+// it is off. Off puts the name into data-off on <html> (the server puts it there as it sends the
+// page, see paintFeatures), and app.css hides the elements of class f-<name>; what would load data
+// on its own asks feature() first.
 let featureTable = [];  // as the server sent it
 const features = {};  // name -> 'on' | 'off', as stored
 const lastOff = new Set((document.documentElement.dataset.off || '').split(' ').filter(Boolean));
-// Works: switched on, and so is what it requires. Until the server answered, as last time.
+// Works: switched on, and so is what it requires. Until the settings are loaded: as the page came.
 function feature(name) {
   if (!(name in features)) return !lastOff.has(name);
   const requires = featureTable.find((f) => f.key === name)?.requires;
@@ -4203,11 +4204,11 @@ function featureGroups() {
 const settingItems = () => [...SETTINGS, ...featureGroups()].flatMap((group) => group.items);
 
 // data-off on <html>: the features that do not work now, also those of a switched-off one they
-// require; kept for theme.js, which puts it there at the next start before the page paints.
+// require. The server puts it on the page as it sends it; without the table (not loaded yet) it
+// stays as it came.
 function paintFeatures() {
-  const off = featureTable.map((f) => f.key).filter((name) => !feature(name)).join(' ');
-  document.documentElement.dataset.off = off;
-  store.set('featuresOff', off);
+  if (!featureTable.length) return;
+  document.documentElement.dataset.off = featureTable.map((f) => f.key).filter((name) => !feature(name)).join(' ');
 }
 
 function applyFeature(key, value) {
@@ -4292,17 +4293,44 @@ async function loadSettings() {
   takeSettings(data);
 }
 
-function takeSettings({ settings, defaults, features: table, revision }) {
+// render false: the caller draws the dialog itself (a save, see storeSetting).
+function takeSettings({ settings, defaults, features: table, revision, notices }, { render = true } = {}) {
   if (defaults) state.settingsDefaults = defaults;
   if (table && JSON.stringify(table) !== JSON.stringify(featureTable)) featureTable = table;
-  if (revision != null) state.settingsRevision = revision;
+  // Only with the switches known: an answer without them must not stop the status from loading them.
+  if (revision != null && featureTable.length) state.settingsRevision = revision;
   state.serverSettings = { ...state.serverSettings, ...settings };
   for (const item of settingItems()) {
     if (item.pending) continue;  // its own save is on the way and brings it
     if (settings[item.key] !== undefined && settings[item.key] !== item.value()) item.apply(settings[item.key]);
   }
   paintFeatures();
-  if ($('#settings-dialog').open && !document.activeElement?.matches('.settings-area')) renderSettings();
+  showNotices(notices || []);
+  if (render && $('#settings-dialog').open && !document.activeElement?.matches('.settings-area')) renderSettings();
+}
+
+// Notes the server has for the user once: GitLab off by default now, for who is signed in with glab
+// and never chose (see Desk.get_settings). Gone once answered, or once the feature was chosen.
+function showNotices(notices) {
+  const box = $('#feature-notice');
+  const show = notices.includes('gitlabOff') && !store.get('noticeGitlabOff', false) && !feature('gitlab');
+  box.hidden = !show;
+  if (!show || box.childElementCount) return;
+  const enable = el('button', 'btn primary', t('notice.enable'));
+  enable.onclick = async () => {
+    try {
+      takeSettings(await api('PUT', '/api/settings', { gitlab: 'on' }));
+      box.hidden = true;
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  const ok = el('button', 'btn', t('notice.ok'));
+  ok.onclick = () => {
+    store.set('noticeGitlabOff', true);
+    box.hidden = true;
+  };
+  box.replaceChildren(el('p', '', t('notice.gitlabOff')), enable, ok);
 }
 
 async function reloadSettings() {
@@ -4338,6 +4366,8 @@ function renderSettings() {
   const focused = document.activeElement?.id;
   renderSettingGroups($('#settings-body'), SETTINGS);
   renderSettingGroups($('#features-body'), featureGroups());
+  // The server did not send them (yet): said so, instead of an empty tab; the status tries again.
+  if (!featureTable.length) $('#features-body').replaceChildren(el('p', 'settings-hint', t('feat.unavailable')));
   if (focused?.startsWith('setting-')) $(`#${CSS.escape(focused)}`)?.focus();
 }
 
@@ -4430,7 +4460,7 @@ async function storeSetting(item, value) {
   }
   $('#settings-error').textContent = '';
   item.apply(value);
-  if (answer?.settings) takeSettings(answer);  // the server's own view, the other settings too
+  if (answer?.settings) takeSettings(answer, { render: false });  // the server's own view, the other settings too
   if (item.latest !== value) return;
   if (item.kind === 'text') {
     // Not drawn anew: that would take the focus from where the click that saved it went.
@@ -4438,7 +4468,9 @@ async function storeSetting(item, value) {
     if (area && document.activeElement !== area) area.value = item.value();
     return;
   }
-  renderSettings();  // texts may have changed (language), and notes of features that need this one
+  // Texts may have changed (language), and notes of features that need this one; not over text
+  // being written in the instructions' field, which saves when it is left.
+  if (!document.activeElement?.matches('.settings-area')) renderSettings();
 }
 
 // Switch the interface language. Texts the server makes (titles like "New chat", errors, dividers
@@ -6788,7 +6820,7 @@ async function start() {
     $('.sidebar').inert = true;
   }
   setHistoryWidth(store.get('historyWidth', HISTORY_WIDTH.start));
-  await loadSettings();
+  await reloadSettings();
   await loadKeys();
   checkRetention();
   translatePage();  // with the user's shortcuts in titles and on the start page

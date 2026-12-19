@@ -84,6 +84,11 @@ def effective(values: dict, name: str) -> bool:
     return blocked_by(values, name) is None
 
 
+def switched_off(values: dict) -> list:
+    """The features that do not work with these settings: switched off, or one they require is."""
+    return [name for name in FEATURES if not effective(values, name)]
+
+
 def feature_table() -> list:
     """FEATURES for the window: each feature with its default, group, and what it requires."""
     return [{"key": key, "default": spec["default"], "group": spec["group"], "requires": spec.get("requires"),
@@ -122,6 +127,16 @@ class Settings:
     def snapshot(self) -> dict:
         with self._lock:
             return self._effective()
+
+    def revisioned(self) -> tuple:
+        """The settings and their revision, taken together: a window that got both may trust them."""
+        with self._lock:
+            return self._effective(), self.revision
+
+    def chosen(self, key: str) -> bool:
+        """Whether the user set it, rather than leaving it to the default."""
+        with self._lock:
+            return key in self._values
 
     def update(self, changes: dict) -> dict:
         """Store the given settings, then use them. Raises ValueError naming the first bad key, or

@@ -1067,7 +1067,7 @@ class Desk:
         the user's own), and the auto-compact window if one is set. The chat's recorded system
         prompt is set right first: the CLI sends that one (Memory.align)."""
         values = self.settings.snapshot()
-        state = values["workingState"] == "on"
+        state = effective(values, "workingState")
         self.memory.align(session_id)
         args, settings = self.memory.cli_args(session_id, time.time(), state=state,
                                               named=None if state else self.memory.named(session_id),
@@ -1083,7 +1083,7 @@ class Desk:
         return {"text": text}
 
     def memory_of(self, session_id: str) -> dict:
-        return {**self.memory.read(session_id), "enabled": self.settings.snapshot()["workingState"] == "on",
+        return {**self.memory.read(session_id), "enabled": effective(self.settings.snapshot(), "workingState"),
                 "handover": self._handover(session_id)}
 
     def _handover(self, session_id: str):
@@ -1567,10 +1567,17 @@ class Desk:
     # -- settings ---------------------------------------------------------------------------
 
     def get_settings(self) -> dict:
+        """The settings with their revision (taken together), the features table, the texts unset
+        settings stand for, and notes the window shows once. PUT answers the same."""
+        values, revision = self.settings.revisioned()
         # The text a setting left unset stands for, for the window to show and edit.
         defaults = {"compactInstructions": precompact.TEXTS[tr("de", "en")]["keep"]}
-        return {"settings": self.settings.snapshot(), "defaults": defaults, "features": feature_table(),
-                "revision": self.settings.revision}
+        notices = []
+        # GitLab is off by default now: who is signed in with glab and never chose hears it once.
+        if not effective(values, "gitlab") and not self.settings.chosen("gitlab") and mrs.signed_in_hosts():
+            notices.append("gitlabOff")
+        return {"settings": values, "defaults": defaults, "features": feature_table(), "revision": revision,
+                "notices": notices}
 
     def update_settings(self, body: dict) -> dict:
         with self._settings_change:  # before and after of one change, not of two at once
@@ -1584,8 +1591,12 @@ class Desk:
             if effective(settings, "autoSort") != before:
                 # Switched on, it takes the chats begun from now on; those before are the button's. Also
                 # when the sorting itself comes back: the chats begun while it was off are not for it.
-                self.library.set_sort_since(time.time() if effective(settings, "autoSort") else None)
-        return {"settings": settings, "revision": self.settings.revision}
+                try:
+                    self.library.set_sort_since(time.time() if effective(settings, "autoSort") else None)
+                except OSError:
+                    # The settings are stored and in force; the library keeps the time until it can save.
+                    traceback.print_exc()
+        return self.get_settings()
 
     # -- sorting chats into folders (sorting.py) --------------------------------------------
 

@@ -187,12 +187,12 @@ What does something on its own, without a click, that costs money, sends data ou
 | **Abzweigen** (fork) | on | no fork button |
 | **Dateien zurücksetzen** (restore files) | off, experimental | no restore button |
 | **Tickets und Merge Requests unter dem Kopf** | on | no chips under the header (the chats' tickets are still found: the start page and sorting use them) |
-| **Merge Requests (GitLab)** | off (asks GitLab without a click) | no merge requests page, no state on a merge request's chip (a plain link), no review or approval; glab is not run for it |
+| **Merge Requests (GitLab)** | off (asks GitLab without a click; who is signed in with glab and never chose is told once) | no merge requests page, no state on a merge request's chip (a plain link), no review or approval; glab is not run for it |
 | **Worktrees** | on | no new worktrees and no worktrees page; a chat in one already can still merge and remove it |
 | **Committen und pushen** (commit and push) | on | the changes view only shows |
 | **Konnektoren** (connectors) | on | the connectors tab only revokes accesses, it no longer renews or signs in |
 
-The settings are kept in `~/.clida/settings.json`, also those another version of CLIDA has (`clida main` and `clida dev` switch between them) and values this one cannot use; those it names in `~/.clida/server.log` and leaves as they are. A change made in another window shows within seconds.
+The settings are kept in `~/.clida/settings.json`, also those another version of CLIDA has (`clida main` and `clida dev` switch between them) and values this one cannot use; those it names in `~/.clida/server.log` and leaves as they are. The server marks the switched-off features on the page as it sends it, so their controls never show for a moment, and a change made in another window shows within seconds.
 
 The tab **Konnektoren** (connectors) lists the accesses Claude reaches other services with besides its own login, with what each may do. Tokens stay in the server; the page only gets names, scopes and dates.
 
