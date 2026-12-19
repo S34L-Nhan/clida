@@ -22,6 +22,7 @@ const ICONS = {
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   folderPlus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v5M9.5 13h5"/></svg>',
+  folderSort: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 9.5v6M9.5 13l2.5 2.5 2.5-2.5"/></svg>',
   chevronRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
   chevronLeft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V20h12V9.5"/><rect x="9.5" y="13" width="5" height="4.5" rx="0.6"/></svg>',
@@ -352,6 +353,7 @@ async function refreshSessions() {
     return;
   }
   if (seq !== state.sessionsSeq) return;  // a newer load or a local change came in meanwhile
+  if (state.byId.size && !state.sortingChats) tellSorted(data.sessions);
   state.home = data.home;
   state.sessions = data.sessions;
   state.byId = new Map(data.sessions.map((s) => [s.id, s]));
@@ -657,6 +659,7 @@ function renderSidebar() {
     nodes.push(sessionItem(s));
   }
   if (archived.length) nodes.push(archiveNode(archived, query ? true : store.get('archiveOpen', false)));
+  $('#sort-chats').hidden = !state.folders.length || !state.sessions.some((s) => !s.archived && !byFolder.has(s.folder));
   if (query && searchAdvanced && state.searchIndexing === query) nodes.unshift(el('div', 'list-note', t('search.indexing')));
   if (!nodes.length) nodes.push(el('div', 'list-empty', t(query ? 'list.noMatches' : 'list.empty')));
   const focused = document.activeElement?.closest('#session-list .item, #session-list .folder-head, #session-list .archive-head');
@@ -677,7 +680,8 @@ function focusSidebar(key) {
 function sessionItem(s) {
   const item = el('div', 'item');
   item.dataset.id = s.id;
-  item.title = [s.note && t('note.tooltip', { note: s.note }), s.first_prompt?.slice(0, 300)].filter(Boolean).join('\n\n');
+  item.title = [s.note && t('note.tooltip', { note: s.note }), s.first_prompt?.slice(0, 300), s.sorted && sortedWhy(s.sorted)]
+    .filter(Boolean).join('\n\n');
   const text = el('div', 'item-text');
   const title = el('div', 'item-title', s.title);
   const hit = hitFor(s.id, searchQuery());
@@ -912,6 +916,55 @@ function expandFolder(folderId) {
   const collapsed = store.get('collapsedFolders', {});
   delete collapsed[folderId];
   store.set('collapsedFolders', collapsed);
+}
+
+// The sidebar's button: the chats in no folder go where a rule or Claude places them (sorting.py);
+// what fits nowhere stays. Claude may take a while, so the button pulses until then.
+async function sortChats() {
+  if (state.sortingChats) return;
+  state.sortingChats = true;
+  const button = $('#sort-chats');
+  button.classList.add('sorting');
+  button.disabled = true;
+  toast(t('sort.running'));
+  let result;
+  try {
+    result = await change('POST', '/api/folders/sort');
+    // Before the sidebar load change() started comes back, so tellSorted does not name them again.
+    for (const m of result.moved) {
+      const s = state.byId.get(m.id);
+      if (s) s.folder = m.folder;
+    }
+  } catch (e) {
+    toast(e.message);
+    return;
+  } finally {
+    state.sortingChats = false;
+    button.classList.remove('sorting');
+    button.disabled = false;
+  }
+  for (const folder of new Set(result.moved.map((m) => m.folder))) expandFolder(folder);
+  const said = [t('sort.done', { n: result.moved.length, left: result.left })];
+  if (result.error) said.push(t('sort.failed', { error: result.error }));
+  toast(said.join(' '));
+}
+
+// After a sidebar load: a chat that automatic sorting put into a folder since the last one is
+// named, and its folder opened, so it does not just vanish from the list.
+function tellSorted(sessions) {
+  const moved = sessions.filter((s) => s.sorted && s.folder && state.byId.has(s.id) && !state.byId.get(s.id).folder);
+  if (!moved.length) return;
+  for (const s of moved) expandFolder(s.folder);
+  const folderName = (id) => state.folders.find((f) => f.id === id)?.name || '';
+  toast(moved.length === 1 ? t('sort.moved', { title: moved[0].title, folder: folderName(moved[0].folder) })
+    : t('sort.movedMany', { n: moved.length }));
+}
+
+// Why sorting put a chat into its folder, for its tooltip.
+function sortedWhy(sorted) {
+  if (sorted.by !== 'rule' || !sorted.reason) return t('sort.byClaude');
+  const [kind, ...rest] = sorted.reason.split(':');
+  return t(`sort.by.${kind}`, { name: rest.join(':') });
 }
 
 async function setArchived(sid, archived) {
@@ -4058,6 +4111,7 @@ async function submitNewChat(ev) {
 // they compact at on their own, and what a summary is to keep (null: CLIDA's own instructions,
 // state.settingsDefaults has them; "": none). The server applies them.
 let workingState = 'on';
+let autoSort = 'off';
 let autoCompact = 'auto';
 let compactInstructions = null;
 const AUTO_COMPACT = ['auto', '100000', '150000', '200000', '300000', '500000', '1000000'];
@@ -4072,6 +4126,9 @@ const SETTINGS = [
       { key: 'notifications', label: 'settings.notifications', hint: 'settings.notificationsHint', note: notifyNote,
         choices: () => ['all', 'waiting', 'off'].map((level) => [level, t(`notify.${level}`)]),
         value: () => notifyLevel, apply: applyNotifications },
+      { key: 'autoSort', label: 'settings.autoSort', hint: 'settings.autoSortHint',
+        choices: () => ['on', 'off'].map((value) => [value, t(`autoSort.${value}`)]),
+        value: () => autoSort, apply: (value) => { autoSort = value; } },
     ],
   },
   {
@@ -6409,6 +6466,7 @@ function wire() {
     else if (action === 'home') goHome();
     else if (action === 'new-chat') openNewDialog();
     else if (action === 'new-folder' && ev.detail < 2) newFolder();  // a double click makes one folder
+    else if (action === 'sort-chats') sortChats();
     else if (action === 'settings') openSettings();
     else if (action === 'merge-requests') openMrPage();
     else if (action === 'worktrees') openWtPage();

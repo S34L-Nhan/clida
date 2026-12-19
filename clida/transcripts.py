@@ -27,7 +27,7 @@ PROJECTS = CLAUDE_HOME / "projects"
 ARCHIVE = STATE_DIR / "archive"
 HISTORY_FILE = CLAUDE_HOME / "history.jsonl"  # every prompt typed, with its session id: kept by the CLI for good
 INDEX_FILE = STATE_DIR / "index.json"
-INDEX_VERSION = 10
+INDEX_VERSION = 11
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # Metadata entries are written with "type" as their first key.
@@ -67,6 +67,7 @@ _SENTRY_URL = re.compile(rb"https?://[\w.-]*sentry[\w.-]*/[\w./-]*?issues/\d+")
 _KEY = re.compile(rb"(?<![A-Za-z0-9])([A-Za-z]{2,10})-(\d{1,7})(?![\w-])")
 _NOT_SAID = (b'"isMeta":true', b'"isCompactSummary":true', b'"isSidechain":true')  # skill texts, summaries
 REFS_MAX = 300  # different references kept per transcript
+EDITED_MAX = 50  # different folders of edited files kept per transcript
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 _COMPACTED = b'"subtype":"compact_boundary"'
 
@@ -219,7 +220,7 @@ class Index:
             info = {
                 "id": session_id, "path": key, "project": project, "offset": 0, "cwd": None,
                 "first_prompt": None, "created": None, "ai_title": None, "custom_title": None,
-                "summary": None, "last_prompt": None, "refs": {}, "jira": {}, **_empty_usage(),
+                "summary": None, "last_prompt": None, "refs": {}, "jira": {}, "edited": {}, **_empty_usage(),
             }
         try:
             with open(key, "rb") as f:
@@ -257,6 +258,8 @@ class Index:
                     _count_usage(info, entry)
                 except (AttributeError, TypeError, ValueError):
                     pass  # written by another program: skip what does not have the expected shape
+            if kind == "assistant":
+                _note_edits(info, entry)
             if kind == "ai-title":
                 info["ai_title"] = _str(entry.get("aiTitle")) or info["ai_title"]
             elif kind == "custom-title":
@@ -278,6 +281,30 @@ class Index:
                 if text:
                     info["first_prompt"] = text[:300]
                     info["created"] = _str(entry.get("timestamp"))
+
+
+def _note_edits(info: dict, entry: dict):
+    """Count the folders of the files the chat's edit tools write to (what sorting.py takes its
+    git repositories from); a call that failed counts too, it still names where the chat works."""
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    edited = info.setdefault("edited", {})
+    for block in content if isinstance(content, list) else ():
+        if not isinstance(block, dict) or block.get("type") != "tool_use" or block.get("name") not in _EDIT_TOOLS:
+            continue
+        inp = block.get("input") if isinstance(block.get("input"), dict) else {}
+        target = _str(inp.get("file_path")) or _str(inp.get("notebook_path"))
+        if not target:
+            continue
+        if not os.path.isabs(target):
+            if not _str(entry.get("cwd")):
+                continue
+            target = os.path.join(entry["cwd"], target)
+        folder = os.path.dirname(os.path.normpath(target))
+        if folder in edited:
+            edited[folder] += 1
+        elif len(edited) < EDITED_MAX:
+            edited[folder] = 1
 
 
 def _find_refs(info: dict, line: bytes):

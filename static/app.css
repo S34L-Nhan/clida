@@ -807,6 +807,7 @@ button.day-chat-title:hover { color: var(--accent); text-decoration: underline; 
 /* ---- folders, archive, drag and drop ---------------------------------------------------- */
 
 .side-head .brand { margin-right: auto; }
+#sort-chats.sorting svg { animation: pulse 1.2s ease-in-out infinite; }
 .folder { margin-bottom: 2px; border-radius: 8px; }
 .folder-head, .archive-head {
   display: flex;

@@ -84,6 +84,7 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("POST", r"/api/folders", "create_folder"),
     ("PUT", rf"/api/folders/{FID}", "rename_folder"),
     ("DELETE", rf"/api/folders/{FID}", "delete_folder"),
+    ("POST", r"/api/folders/sort", "sort_chats"),
     ("GET", r"/api/settings", "settings"),
     ("PUT", r"/api/settings", "update_settings"),
     ("GET", r"/api/keybindings", "keybindings"),
@@ -414,6 +415,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_journal_summary(self):
         self._send_json(200, self.desk.journal_summary(self._body()))
+
+    def route_sort_chats(self):
+        self._send_json(200, self.desk.sort_chats())
 
     def route_settings(self):
         self._send_json(200, self.desk.get_settings())

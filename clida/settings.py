@@ -17,6 +17,9 @@ SCHEMA = {
                           "catppuccin-mocha", "nord", "dracula", "gruvbox-dark", "tokyo-night"), "default": "system"},
     "diffColors": {"choices": ("subtle", "normal", "strong", "vivid"), "default": "normal"},
     "notifications": {"choices": ("all", "waiting", "off"), "default": "all"},
+    # Chats begun from the time it is switched on go into one of the user's folders after their first
+    # answer (sorting.py; Claude decides what no rule does, which costs a little). Off: only the button.
+    "autoSort": {"choices": ("on", "off"), "default": "off"},
     # Claude keeps a working state per chat, through compactions (memory.py); for CLIs started from now on.
     "workingState": {"choices": ("on", "off"), "default": "on"},
     # The CLI's autoCompactWindow for the CLIs CLIDA starts: "auto", or the tokens it compacts at.

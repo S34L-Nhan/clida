@@ -16,7 +16,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, journal, locate, memory, mrs, precompact, registry, storage, transcripts, wtadmin
+from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, journal, locate, memory, mrs, precompact, registry, sorting, storage, transcripts, wtadmin
 from .gitrepo import GitError
 from .keybindings import Keybindings, KeysError
 from .library import Library
@@ -44,6 +44,9 @@ TITLES_FILE = STATE_DIR / "titles.json"
 JOURNAL_DIR = STATE_DIR / "journal"  # the start page's summaries of a day, one file per day
 SUMMARY_TIMEOUT = 300  # seconds the CLI may take to sum up a day
 SUMMARY_MODEL = "sonnet"
+SORT_MODEL = "sonnet"  # what decides the folder of a chat no rule places (sorting.py)
+SORT_TIMEOUT = 180  # seconds the CLI may take to sort one batch of chats
+SORT_EVERY = 20  # seconds between looks for new chats to sort, while automatic sorting is on
 CLI_SETTINGS = CLAUDE_HOME / "settings.json"
 RETENTION_SAFE = 365  # days of the CLI's cleanupPeriodDays from which on CLIDA does not warn
 
@@ -146,11 +149,13 @@ class Desk:
         self._committing = threading.Lock()  # one commit or push at a time: a second would race over the index
         self._summing_up = threading.Lock()  # one summary of a day at a time (see journal_summary)
         self._summing_day = None  # the day being summed up
+        self._sorting = threading.Lock()  # one sorting of chats into folders at a time (see _sort)
         # New on every start: an open window that sees it change reloads, with the new code.
         self.boot = secrets.token_hex(6)
         self._windows = {}  # window id -> time of its last request (monotonic)
         self._windows_lock = threading.Lock()
         threading.Thread(target=self._collect_states, name="memory-gc", daemon=True).start()
+        threading.Thread(target=self._sort_new_chats, name="sort-chats", daemon=True).start()
 
     def _collect_states(self):
         """Now and then, working states no chat uses any more go (Memory.collect)."""
@@ -303,6 +308,12 @@ class Desk:
                     "worktree": worktree_of(sid),
                 })
         out += self._ghosts(known | set(worktrees), library, notes, prefixes)
+        for chat in out:
+            # Put into its folder by sorting (sorting.py), not by the user: the sidebar says why.
+            decided = library["decided"].get(chat["id"])
+            if (decided and chat.get("folder") and decided.get("folder") == chat["folder"]
+                    and chat["id"] not in library["manual"]):
+                chat["sorted"] = {"by": decided.get("by"), "reason": decided.get("reason")}
         out.sort(key=lambda s: s["mtime"], reverse=True)
         return {"sessions": out, "folders": library["folders"], "home": str(Path.home()),
                 "cost_today": usage["today"], **self.status()}
@@ -912,7 +923,7 @@ class Desk:
     def move_session(self, session_id: str, folder_id) -> dict:
         if folder_id is not None and not isinstance(folder_id, str):
             raise HttpError(400, tr("Ungültiger Ordner", "Invalid folder"))
-        if not self.library.move(session_id, folder_id):
+        if not self.library.move(session_id, folder_id, by_hand=True):
             raise HttpError(404, tr("Ordner nicht gefunden", "Folder not found"))
         return {"ok": True}
 
@@ -1533,7 +1544,164 @@ class Desk:
         return {"settings": self.settings.snapshot(), "defaults": defaults}
 
     def update_settings(self, body: dict) -> dict:
+        before = self.settings.snapshot()["autoSort"]
         try:
-            return {"settings": self.settings.update(body)}
+            settings = self.settings.update(body)
         except ValueError as e:
             raise HttpError(400, tr("Ungültige Einstellung: ", "Invalid setting: ") + str(e))
+        if settings["autoSort"] != before:
+            # Switched on, it takes the chats begun from now on; those before are the button's.
+            self.library.set_sort_since(time.time() if settings["autoSort"] == "on" else None)
+        return {"settings": settings}
+
+    # -- sorting chats into folders (sorting.py) --------------------------------------------
+
+    def _sort_new_chats(self):
+        """While automatic sorting is on, a chat begun since gets its folder after its first answer."""
+        while True:
+            time.sleep(SORT_EVERY)
+            try:
+                if self.settings.snapshot()["autoSort"] == "on":
+                    self._sort(auto=True)
+            except Exception:  # a thread of its own: it tries again next time
+                traceback.print_exc()
+
+    def sort_chats(self) -> dict:
+        """The sidebar's button: every chat in no folder that a rule or Claude places goes there."""
+        result = self._sort(auto=False)
+        if result is None:
+            raise HttpError(409, tr("Es wird gerade schon einsortiert.", "Chats are being sorted already."))
+        return result
+
+    def _sort(self, auto: bool):
+        """Sort the chats in no folder: by the rules, then by Claude for the rest. Automatic: only
+        chats begun since it was switched on, with an answer, each once; a failure is kept, and only
+        the button tries again. The button asks Claude again about a chat it placed nowhere only
+        when the chat or the folders changed since. None while another sorting runs."""
+        if not self._sorting.acquire(blocking=False):
+            return None
+        try:
+            library = self.library.snapshot()
+            result = {"moved": [], "left": 0, "cost": 0.0, "error": None}
+            folders = library["folders"]
+            if auto and library["since"] is None:
+                self.library.set_sort_since(time.time())  # on in settings.json without the window
+                return result
+            if not folders:
+                return result
+            candidates, members = self._sort_data(library, auto)
+            if not candidates:
+                return result
+            sig, now = sorting.signature(folders), time.time()
+
+            def decide(chat, folder, by, reason=None):
+                record = {"folder": folder, "by": by, "reason": reason, "at": now, "sig": sig, "mtime": chat["mtime"]}
+                if self.library.decide(chat["id"], record):
+                    result["moved"].append({"id": chat["id"], "title": chat["title"], "folder": folder, "by": by,
+                                            "reason": reason})
+                else:
+                    result["left"] += 1
+
+            ask = []
+            for chat in candidates:
+                found = sorting.by_rule(chat, folders, members)
+                if found:
+                    decide(chat, found[0], "rule", found[1])
+                    continue
+                before = library["decided"].get(chat["id"])
+                if (not auto and before and before.get("by") == "claude" and before.get("folder") is None
+                        and before.get("sig") == sig and before.get("mtime") == chat["mtime"]):
+                    result["left"] += 1  # Claude placed it nowhere, and nothing changed since
+                    continue
+                ask.append(chat)
+            for start in range(0, len(ask), sorting.CHATS_PER_CALL):
+                batch = ask[start:start + sorting.CHATS_PER_CALL]
+                try:
+                    answer, cost = self._ask_claude(batch, folders, members)
+                except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+                    result["error"] = str(e)[:500]
+                    for chat in ask[start:]:
+                        if auto:  # not again on its own: the button can
+                            decide(chat, None, "failed", result["error"])
+                        else:
+                            result["left"] += 1
+                    print(f"clida: sorting chats into folders failed: {result['error']}", file=sys.stderr, flush=True)
+                    break
+                result["cost"] += cost or 0
+                for chat in batch:
+                    decide(chat, answer.get(chat["id"]), "claude")
+            result["cost"] = round(result["cost"], 4)
+            return result
+        finally:
+            self._sorting.release()
+
+    def _sort_data(self, library: dict, auto: bool) -> tuple:
+        """(chats to sort, folder id -> the chats in it), each chat with what sorting.py looks at."""
+        folder_of, since = library["folder_of"], library["since"]
+        infos = self.index.scan()
+        everything = self.index.everything()
+        by_id = {}
+        for one in everything:
+            by_id.setdefault(one["id"], []).append(one)
+
+        def wanted(sid, info):
+            if sid in folder_of or sid in library["archived"] or sid in library["manual"] or journal.in_temp(info.get("cwd")):
+                return False
+            if not auto:
+                return True
+            created = transcripts._epoch_of(info.get("created"))
+            answered = any(one["tokens"]["output_tokens"] for one in by_id.get(sid, [info]))
+            return created is not None and created >= since and answered and sid not in library["decided"]
+
+        if not any(wanted(info["id"], info) for info in infos) and auto:
+            return [], {}  # the usual case while on: no new chat, so nothing more to read
+        prefixes = transcripts.jira_prefixes(everything)
+        home, seen = Path.home(), {}
+
+        def chat_of(sid, info, title, refs):
+            edited = {}
+            for one in by_id.get(sid, ()):
+                for folder, n in (one.get("edited") or {}).items():
+                    edited[folder] = edited.get(folder, 0) + n
+            return {"id": sid, "title": title, "first_prompt": info.get("first_prompt"),
+                    "last_prompt": info.get("last_prompt"), "mtime": info.get("mtime"),
+                    "repos": sorting.repos_of(edited, info.get("cwd"), home, seen),
+                    "tickets": [ticket for ticket, _ in refs["tickets"]], "mrs": refs["mrs"]}
+
+        candidates, members = [], {}
+        for info in infos:
+            sid = info["id"]
+            if sid not in folder_of and not wanted(sid, info):
+                continue
+            title = self._title(sid, info)
+            chat = chat_of(sid, info, title, transcripts.refs_of(by_id.get(sid, [info]), title, prefixes))
+            if sid in folder_of:
+                members.setdefault(folder_of[sid], []).append(chat)
+            else:
+                candidates.append(chat)
+        # Chats only the prompt history still has: examples of their folders, and sortable by the button.
+        for ghost in self._ghosts({info["id"] for info in infos}, library, self.notes.session_previews(), prefixes):
+            sid = ghost["id"]
+            chat = {"id": sid, "title": ghost["title"], "first_prompt": ghost["first_prompt"],
+                    "last_prompt": ghost["last_prompt"], "mtime": ghost["mtime"], "repos": [],
+                    "tickets": [ticket for ticket, _ in ghost["refs"]["tickets"]], "mrs": ghost["refs"]["mrs"]}
+            if sid in folder_of:
+                members.setdefault(folder_of[sid], []).append(chat)
+            elif not auto and sid not in library["archived"] and sid not in library["manual"]:
+                candidates.append(chat)
+        return candidates, members
+
+    def _ask_claude(self, chats: list, folders: list, members: dict) -> tuple:
+        """Claude's folder for each chat (claude -p, no tools, no transcript kept), and the cost."""
+        argv = [self.terminals.claude, "-p", "--output-format", "json", "--no-session-persistence",
+                "--model", SORT_MODEL, "--system-prompt", sorting.SYSTEM_PROMPT, "--tools", ""]
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        done = subprocess.run(argv, input=sorting.claude_input(chats, folders, members), capture_output=True,
+                              text=True, timeout=SORT_TIMEOUT, cwd=str(STATE_DIR), env=child_env())
+        try:
+            result = journal.parse_result(done.stdout)
+        except ValueError as e:
+            # The CLI's own error (no credit, not logged in) is its result; else what it printed.
+            said = str(e) if done.stdout.lstrip().startswith("{") else ""
+            raise ValueError(said or ((done.stderr or "").strip().splitlines() or [f"exit {done.returncode}"])[-1])
+        return sorting.parse_answer(result["text"], chats, folders), result["cost"]
