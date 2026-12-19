@@ -1,8 +1,10 @@
 """User settings (~/.clida/settings.json), and server texts in the chosen language.
 
-SCHEMA holds every setting with its allowed values and default; nothing else gets stored. A new
-setting is one entry here, one in SETTINGS in static/app.js (control and effect) and its texts
-in static/i18n.js.
+SCHEMA holds every setting with its allowed values and default. A new setting is one entry here,
+one in SETTINGS in static/app.js (control and effect) and its texts in static/i18n.js.
+
+What else the file holds stays in it: settings of another version of CLIDA (`clida main` and
+`clida dev` switch between them, and dev has more) and values this one cannot use.
 """
 
 import threading
@@ -31,6 +33,8 @@ class Settings:
         self._lock = threading.Lock()
         data = storage.load(SETTINGS_FILE) or {}
         self._values = {key: data[key] for key in SCHEMA if _valid(key, data.get(key))}  # only what was chosen
+        # Written back as they are: another version's settings, and values not valid here.
+        self._others = {key: value for key, value in data.items() if key not in self._values}
         self._apply()
 
     def _effective(self) -> dict:
@@ -45,14 +49,17 @@ class Settings:
             return self._effective()
 
     def update(self, changes: dict) -> dict:
-        """Store the given settings; raises ValueError naming the first bad key, storing nothing."""
+        """Store the given settings, then use them. Raises ValueError naming the first bad key, or
+        OSError when the file cannot be written: either way nothing is stored and nothing changes."""
         for key, value in changes.items():
             if not _valid(key, value):
                 raise ValueError(key)
         with self._lock:
-            self._values.update(changes)
+            values = {**self._values, **changes}
+            others = {key: value for key, value in self._others.items() if key not in changes}
+            storage.save(SETTINGS_FILE, {**others, **values})
+            self._values, self._others = values, others
             self._apply()
-            storage.save(SETTINGS_FILE, self._values)
             return self._effective()
 
 
