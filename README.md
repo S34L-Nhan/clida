@@ -189,12 +189,16 @@ clida status     # is the server running, and which sessions
 clida stop       # stop the server (asks if sessions are running; --force skips that)
 clida restart    # stop and start; an open window reloads by itself
 clida update     # pull the newest version of the current branch and restart
+clida dev        # switch to the branch dev (the newest, still experimental) and restart
+clida main       # switch back to main (the released version) and restart
 clida serve      # run the server in the foreground with logs
 clida url        # a one-time login link (60 s) for another browser
 clida shortcut   # create the desktop shortcut again
 ```
 
-A restart or update ends running sessions, so both ask first. Their history is kept, and *Fortsetzen* brings them back.
+`clida update` always pulls the branch clida is on: `main` after the install, `dev` after `clida dev`. `clida dev` and `clida main` only switch, to the branch as this checkout has it, and say when origin has newer commits for `clida update` to pull. Both refuse while `~/clida` has changes not committed.
+
+A restart, update or switch ends running sessions, so they ask first. Their history is kept, and *Fortsetzen* brings them back.
 
 ## Keys
 
