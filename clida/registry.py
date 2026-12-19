@@ -59,6 +59,15 @@ def running() -> dict:
     return out
 
 
+def entry_of(pid: int):
+    """The report of one CLI this server started (so not a recycled pid), or None."""
+    try:
+        entry = json.loads((SESSIONS_DIR / f"{int(pid)}.json").read_text())
+    except (OSError, ValueError, TypeError):
+        return None
+    return entry if isinstance(entry, dict) and entry.get("pid") == pid else None
+
+
 def cli_status(entry: dict) -> str:
     if entry.get("waitingFor"):
         return "waiting"

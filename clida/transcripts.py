@@ -17,13 +17,17 @@ import traceback
 
 from pathlib import Path
 
-from . import CLAUDE_HOME, STATE_DIR
+from . import CLAUDE_HOME, STATE_DIR, precompact
 from .lru import Lru
 from .settings import tr
 
 PROJECTS = CLAUDE_HOME / "projects"
+# A hard link to every transcript, under its project's folder name: the CLI deletes transcripts
+# that have not changed for cleanupPeriodDays (30 by default), and with them the chat.
+ARCHIVE = STATE_DIR / "archive"
+HISTORY_FILE = CLAUDE_HOME / "history.jsonl"  # every prompt typed, with its session id: kept by the CLI for good
 INDEX_FILE = STATE_DIR / "index.json"
-INDEX_VERSION = 6
+INDEX_VERSION = 12
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # Metadata entries are written with "type" as their first key.
@@ -50,9 +54,31 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)
 
 _COST_STATE = b'{"type":"cost-state"'
 _ASSISTANT = b'"type":"assistant"'
+_USER = b'"type":"user"'
+_TOOL_RESULT = b'"tool_use_id"'
+
+# What a chat refers to, found in the raw lines of its prompts and answers (tool results left out:
+# a listing of merge requests names many a chat has nothing to do with).
+_MR_URL = re.compile(rb"https?://[\w.-]+(?::\d+)?/[\w.~/-]+?/-/merge_requests/\d+")
+# Only a host with a dot in its name, and none of the names reserved for examples and tests (RFC 2606):
+# a made-up link in test data (https://j/browse/ABC-1, jira.example.com) teaches nothing.
+_RESERVED_HOST = re.compile(r"(?:^https?://|\.)(?:example\.(?:com|net|org)|[\w-]+\.(?:example|test|invalid|localhost))$", re.I)
+_JIRA_URL = re.compile(rb"(https?://[\w-]+(?:\.[\w-]+)+)/(?:browse|jira/[\w/-]*?)/([A-Z][A-Z0-9]{1,9})-\d{1,7}\b")
+_SENTRY_URL = re.compile(rb"https?://[\w.-]*sentry[\w.-]*/[\w./-]*?issues/\d+")
+# Letters only before the dash, and nothing but digits after it: no part of a uuid (a0d38799-2484-…).
+_KEY = re.compile(rb"(?<![A-Za-z0-9])([A-Za-z]{2,10})-(\d{1,7})(?![\w-])")
+_NOT_SAID = (b'"isMeta":true', b'"isCompactSummary":true', b'"isSidechain":true')  # skill texts, summaries
+REFS_MAX = 300  # different references kept per transcript
+EDITED_MAX = 50  # different folders of edited files kept per transcript
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+_COMPACTED = b'"subtype":"compact_boundary"'
 
 TOOL_TEXT_LIMIT = 4000
+SUMMARY_TEXT_LIMIT = 60_000  # characters of a compaction's summary the history shows
+# After /compact the CLI echoes each PreCompact hook with all it printed (CLIDA's is precompact.py):
+# the history shows that it ran, not the instructions and the working state again.
+_HOOK_ECHO = re.compile(r"(PreCompact \[[^\]\n]*precompact\.py[^\]\n]*\] completed successfully: ).*?(?=\n[A-Z]\w* \[|\Z)", re.S)
+_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>\s*", re.S)
 MAX_ITEMS = 3000
 
 
@@ -105,7 +131,8 @@ def _user_text(entry: dict):
 
 
 class Index:
-    def __init__(self):
+    def __init__(self, keeping=lambda: True):
+        self._keeping = keeping  # whether a scan keeps the transcripts in the archive (setting keepChats)
         self._lock = threading.Lock()
         self._files = {}  # path -> info dict
         self._by_id = {}
@@ -130,22 +157,27 @@ class Index:
         """Refresh from disk and return all sessions that contain a conversation."""
         with self._lock:
             seen = set()
-            for project in PROJECTS.iterdir() if PROJECTS.is_dir() else ():
-                if not project.is_dir():
+            keeping = self._keeping()
+            archived = {}  # switched off: the archive's links by file name, read once if a scan needs them
+            for path, project in transcript_files():
+                key = str(path)
+                seen.add(key)
+                try:
+                    st = path.stat()
+                except OSError:
                     continue
-                for path in project.glob("*.jsonl"):
-                    if not SESSION_ID.fullmatch(path.stem):
-                        continue
-                    key = str(path)
-                    seen.add(key)
+                if not is_kept(key):
                     try:
-                        st = path.stat()
+                        if keeping:
+                            keep(path, st)
+                        else:
+                            relink(path, st, archived)
                     except OSError:
-                        continue
-                    try:
-                        self._refresh(key, path.stem, project.name, st)
-                    except Exception:  # one odd file must not hide all other chats
-                        traceback.print_exc()
+                        traceback.print_exc()  # the chat still shows; the archive tries again next scan
+                try:
+                    self._refresh(key, path.stem, project, st)
+                except Exception:  # one odd file must not hide all other chats
+                    traceback.print_exc()
             for key in set(self._files) - seen:
                 del self._files[key]
                 self._dirty = True
@@ -164,6 +196,11 @@ class Index:
     def get(self, session_id: str):
         with self._lock:
             return self._by_id.get(session_id)
+
+    def everything(self) -> list:
+        """Every transcript's info, also a chat's second transcript (resumed in another folder)."""
+        with self._lock:
+            return list(self._files.values())
 
     def usage(self) -> dict:
         """Usage per chat id, and the cost of today (local time) over all chats."""
@@ -191,7 +228,7 @@ class Index:
             info = {
                 "id": session_id, "path": key, "project": project, "offset": 0, "cwd": None,
                 "first_prompt": None, "created": None, "ai_title": None, "custom_title": None,
-                "summary": None, "last_prompt": None, **_empty_usage(),
+                "summary": None, "last_prompt": None, "refs": {}, "jira": {}, "edited": {}, **_empty_usage(),
             }
         try:
             with open(key, "rb") as f:
@@ -211,10 +248,14 @@ class Index:
         for line in data.split(b"\n"):
             if not line:
                 continue
+            if (not line.startswith(_SKIP_PREFIXES) and (_ASSISTANT in line or (_USER in line and _TOOL_RESULT not in line))
+                    and not any(flag in line for flag in _NOT_SAID)):
+                _find_refs(info, line)
             is_meta = line.startswith(_META_PREFIXES)
             is_usage = line.startswith(_COST_STATE) or (_ASSISTANT in line and not line.startswith(_SKIP_PREFIXES))
+            is_compacted = _COMPACTED in line and not line.startswith(_SKIP_PREFIXES)
             need_head = info["first_prompt"] is None or info["cwd"] is None
-            if not is_meta and not is_usage and (not need_head or line.startswith(_SKIP_PREFIXES)):
+            if not is_meta and not is_usage and not is_compacted and (not need_head or line.startswith(_SKIP_PREFIXES)):
                 continue
             entry = _loads(line)
             if entry is None:
@@ -225,6 +266,8 @@ class Index:
                     _count_usage(info, entry)
                 except (AttributeError, TypeError, ValueError):
                     pass  # written by another program: skip what does not have the expected shape
+            if kind == "assistant":
+                _note_edits(info, entry)
             if kind == "ai-title":
                 info["ai_title"] = _str(entry.get("aiTitle")) or info["ai_title"]
             elif kind == "custom-title":
@@ -233,6 +276,8 @@ class Index:
                 info["summary"] = _str(entry.get("summary")) or info["summary"]
             elif kind == "last-prompt":
                 info["last_prompt"] = (_str(entry.get("lastPrompt")) or "")[:300] or info["last_prompt"]
+            elif kind == "system" and entry.get("subtype") == "compact_boundary":
+                info["compacted_at"] = _epoch_of(entry.get("timestamp")) or info.get("compacted_at")
             elif kind == "relocated":
                 # The CLI went into a worktree (EnterWorktree) or back, and moved the transcript to that
                 # folder's project: the chat works there now, and resuming there goes on with it.
@@ -246,11 +291,229 @@ class Index:
                     info["created"] = _str(entry.get("timestamp"))
 
 
+def _note_edits(info: dict, entry: dict):
+    """Count the folders of the files the chat's edit tools write to (what sorting.py takes its
+    git repositories from); a call that failed counts too, it still names where the chat works."""
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    edited = info.setdefault("edited", {})
+    for block in content if isinstance(content, list) else ():
+        if not isinstance(block, dict) or block.get("type") != "tool_use" or block.get("name") not in _EDIT_TOOLS:
+            continue
+        inp = block.get("input") if isinstance(block.get("input"), dict) else {}
+        target = _str(inp.get("file_path")) or _str(inp.get("notebook_path"))
+        if not target:
+            continue
+        if not os.path.isabs(target):
+            if not _str(entry.get("cwd")):
+                continue
+            target = os.path.join(entry["cwd"], target)
+        folder = os.path.dirname(os.path.normpath(target))
+        if folder in edited:
+            edited[folder] += 1
+        elif len(edited) < EDITED_MAX:
+            edited[folder] = 1
+
+
+def _find_refs(info: dict, line: bytes):
+    """Count the merge requests, Jira tickets and Sentry issues a prompt or answer names."""
+    text = line.replace(b"\\n", b" ").replace(b"\\t", b" ")  # JSON escapes: \nWAWI-1 is a key at a line start
+    refs = info["refs"]
+    found = [b"mr:" + m.group(0) for m in _MR_URL.finditer(text)]
+    found += [b"s:" + m.group(0) for m in _SENTRY_URL.finditer(text)]
+    for m in _JIRA_URL.finditer(text):
+        base, prefix = m.group(1).decode(), m.group(2).decode()
+        if _RESERVED_HOST.search(base):
+            continue
+        prefixes = info["jira"].setdefault(base, [])
+        if prefix not in prefixes and len(prefixes) < 50:
+            prefixes.append(prefix)
+    found += [b"k:" + m.group(1).upper() + b"-" + m.group(2) for m in _KEY.finditer(text)]
+    for ref in found:
+        key = ref.decode("utf-8", "replace")
+        if key in refs:
+            refs[key] += 1
+        elif len(refs) < REFS_MAX:
+            refs[key] = 1
+
+
+def refs_of(infos: list, title: str, prefixes: dict) -> dict:
+    """What a chat refers to, most named first: {"tickets": [[key, url]], "mrs": [url], "sentry": [url]}.
+    A word like WAWI-12 counts as a ticket if its prefix is one of a Jira's (prefixes: prefix -> base
+    URL, learned from Jira links in all chats); UTF-8 is none. Keys in the chat's title come first."""
+    counts = {}
+    for info in infos:
+        for key, n in (info.get("refs") or {}).items():
+            counts[key] = counts.get(key, 0) + n
+    order = sorted(counts, key=lambda key: -counts[key])
+    tickets = []
+    for key in [f"k:{m.group(1).upper().decode()}-{m.group(2).decode()}" for m in _KEY.finditer((title or "").encode())] + order:
+        if not key.startswith("k:"):
+            continue
+        ticket = key[2:]
+        base = prefixes.get(ticket.split("-")[0])
+        if base and ticket not in (t[0] for t in tickets):
+            tickets.append([ticket, f"{base}/browse/{ticket}"])
+    return {"tickets": tickets[:20], "mrs": [k[3:] for k in order if k.startswith("mr:")][:20],
+            "sentry": [k[2:] for k in order if k.startswith("s:")][:20]}
+
+
+def jira_prefixes(infos) -> dict:
+    """prefix -> Jira base URL, from the Jira links in all chats."""
+    out = {}
+    for info in infos:
+        for base, prefixes in (info.get("jira") or {}).items():
+            for prefix in prefixes:
+                out.setdefault(prefix, base)
+    return out
+
+
+# -- the archive: chats the CLI has deleted stay ------------------------------------------------
+
+def is_kept(path) -> bool:
+    """Whether path is a copy in CLIDA's archive, not the CLI's own transcript."""
+    return Path(path).parent.parent == ARCHIVE
+
+
+def transcript_files() -> list:
+    """(path, project folder name) of every chat transcript: the CLI's own, and for a chat the CLI
+    has deleted, its newest copy in the archive."""
+    live, ids = [], set()
+    for project in PROJECTS.iterdir() if PROJECTS.is_dir() else ():
+        if not project.is_dir():
+            continue
+        for path in project.glob("*.jsonl"):
+            if SESSION_ID.fullmatch(path.stem):
+                live.append((path, project.name))
+                ids.add(path.stem)
+    kept = {}
+    for project in ARCHIVE.iterdir() if ARCHIVE.is_dir() else ():
+        if not project.is_dir():
+            continue
+        for path in project.glob("*.jsonl"):
+            if not SESSION_ID.fullmatch(path.stem) or path.stem in ids:
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if path.stem not in kept or kept[path.stem][2] < mtime:
+                kept[path.stem] = (path, project.name, mtime)
+    return live + [(path, project) for path, project, _ in kept.values()]
+
+
+def keep(path: Path, st=None):
+    """Keep a transcript in the archive: a hard link, which the CLI's appends reach at no cost and
+    its cleanup cannot take. A copy where no link can be made (the archive on another drive)."""
+    st = st or path.stat()
+    target = ARCHIVE / path.parent.name / path.name
+    try:
+        known = target.stat()
+    except FileNotFoundError:
+        known = None
+    if known and (known.st_dev, known.st_ino) == (st.st_dev, st.st_ino):
+        return
+    if known and known.st_nlink == 1 and known.st_size == st.st_size and known.st_mtime >= st.st_mtime:
+        return  # a copy, up to date
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        try:
+            os.link(path, tmp)
+        except OSError:
+            shutil.copy2(path, tmp)
+        os.replace(tmp, target)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    # The CLI moved the transcript to another folder's project (EnterWorktree): the same file, so
+    # its link under the old project goes, or the chat would show twice once the CLI deletes it.
+    for other in ARCHIVE.glob("*/" + path.name):
+        try:
+            same = other != target and (other.stat().st_dev, other.stat().st_ino) == (st.st_dev, st.st_ino)
+        except OSError:
+            continue
+        if same:
+            other.unlink(missing_ok=True)
+
+
+def relink(path: Path, st, archived: dict):
+    """With the archive switched off (setting keepChats): no new link, but one there is already moves
+    along when the CLI moved its transcript to another folder's project (EnterWorktree), as keep()
+    does, so the chat stays under its project. archived: filled with the archive's links on first use."""
+    target = ARCHIVE / path.parent.name / path.name
+    if target.exists():
+        return
+    if not archived:
+        for link in ARCHIVE.glob("*/*.jsonl"):
+            archived.setdefault(link.name, []).append(link)
+        archived.setdefault("", [])  # read: not again in this scan
+    for other in archived.get(path.name, []):
+        try:
+            same = (other.stat().st_dev, other.stat().st_ino) == (st.st_dev, st.st_ino)
+        except OSError:
+            continue
+        if same:
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.replace(other, target)
+            return
+
+
+def restore(path: str) -> str:
+    """Put an archived transcript back where the CLI looks for it (to resume the chat); its path there."""
+    source = Path(path)
+    target = PROJECTS / source.parent.name / source.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        try:
+            os.link(source, target)
+        except OSError:
+            shutil.copy2(source, target)
+    # Active now: with its old date the CLI's cleanup (cleanupPeriodDays) would delete it again at the
+    # next start, and the resumed chat would go on in a new file with only the new lines.
+    os.utime(target)
+    return str(target)
+
+
+_history_cache = {"key": None, "by_id": {}}
+_history_lock = threading.Lock()
+
+
+def prompt_history() -> dict:
+    """session id -> {"project": folder, "prompts": [(time in s, text)]}: the CLI's list of every
+    prompt typed (~/.claude/history.jsonl), which it never cleans up. Pasted text shows as the
+    CLI's placeholder, "[Pasted text #1 +12 lines]"."""
+    try:
+        st = HISTORY_FILE.stat()
+    except OSError:
+        return {}
+    with _history_lock:
+        if _history_cache["key"] == (st.st_size, st.st_mtime):
+            return _history_cache["by_id"]
+        by_id = {}
+        try:
+            with open(HISTORY_FILE, "rb") as f:
+                for line in f:
+                    entry = _loads(line)
+                    if entry is None or not _str(entry.get("sessionId")) or not _str(entry.get("display")):
+                        continue
+                    when = entry.get("timestamp")
+                    row = by_id.setdefault(entry["sessionId"], {"project": _str(entry.get("project")), "prompts": []})
+                    row["prompts"].append((when / 1000 if isinstance(when, (int, float)) else 0, entry["display"]))
+        except OSError:
+            return {}
+        _history_cache.update(key=(st.st_size, st.st_mtime), by_id=by_id)
+        return by_id
+
+
 def _empty_usage() -> dict:
     # tokens: summed over the API messages of the chat; cost: the CLI's own figure (cost-state),
     # also split by local day. cost_last, last_msg and last_day carry over between incremental reads.
+    # compacted_at: when the chat was last compacted (see Desk._handover).
     return {"tokens": dict.fromkeys(USAGE_KEYS, 0), "cost": 0.0, "cost_days": {},
-            "cost_last": 0.0, "last_msg": None, "last_day": None}
+            "cost_last": 0.0, "last_msg": None, "last_day": None, "compacted_at": None}
 
 
 def _local_day(timestamp) -> str:
@@ -288,6 +551,91 @@ def _count_usage(info: dict, entry: dict):
         info["cost_days"][day] = info["cost_days"].get(day, 0) + delta
 
 
+def transcript_paths(session_id: str) -> list:
+    """The session's transcripts, straight from disk: also one the index has not seen yet."""
+    if not SESSION_ID.fullmatch(session_id or ""):
+        return []
+    return [str(path) for path in PROJECTS.glob(f"*/{session_id}.jsonl")]
+
+
+def _summary_text(content) -> str:
+    """The text of a compaction's summary entry, without the reminders the CLI adds to it."""
+    if isinstance(content, list):
+        content = "\n".join(_str(b.get("text")) or "" for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return _clip(_REMINDER.sub("", content).strip(), SUMMARY_TEXT_LIMIT) if isinstance(content, str) else ""
+
+
+def compact_summary(paths: list, entry_id: str):
+    """The summary of one compaction (the entry's uuid) in the chat's transcripts, or None."""
+    needle = b'"uuid":"' + entry_id.encode() + b'"'
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                for line in f:
+                    if needle not in line or b'"isCompactSummary":true' not in line:
+                        continue
+                    entry = _loads(line)
+                    if entry and entry.get("uuid") == entry_id and entry.get("isCompactSummary"):
+                        return _summary_text((entry.get("message") or {}).get("content"))
+        except OSError:
+            continue
+    return None
+
+
+def last_answer(paths: list, day: str):
+    """Claude's last answer (its text, not tool calls) on a local day in the chat's transcripts,
+    or None: what the start page's summary of a day reads besides the prompts."""
+    start = datetime.datetime.combine(datetime.date.fromisoformat(day), datetime.time.min).astimezone()
+    utc_days = {(start + datetime.timedelta(hours=h)).astimezone(datetime.timezone.utc).date().isoformat() for h in (0, 12, 24 - 1e-6)}
+    needles = [b'"timestamp":"' + d.encode() for d in utc_days]
+    best = (None, None)
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                for line in f:
+                    if (_ASSISTANT not in line or line.startswith(_SKIP_PREFIXES) or b'"isSidechain":true' in line
+                            or not any(needle in line for needle in needles)):
+                        continue
+                    entry = _loads(line)
+                    if not entry or entry.get("type") != "assistant" or not _str(entry.get("timestamp")):
+                        continue
+                    try:
+                        if _local_day(entry["timestamp"]) != day:
+                            continue
+                    except ValueError:
+                        continue
+                    content = (entry.get("message") or {}).get("content")
+                    text = "\n".join(_str(b.get("text")) or "" for b in content if isinstance(b, dict) and b.get("type") == "text") \
+                        if isinstance(content, list) else ""
+                    if text.strip() and (best[0] is None or entry["timestamp"] >= best[0]):
+                        best = (entry["timestamp"], text.strip())
+        except OSError:
+            continue
+    return best[1]
+
+
+def compacted_since(paths: list, since: float) -> bool:
+    """Whether one of the chat's transcripts records a compaction at or after since (seconds)."""
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                f.seek(max(0, os.path.getsize(path) - 4 * 1024 * 1024))  # the end: it was just now
+                data = f.read()
+        except OSError:
+            continue
+        for line in data.split(b"\n"):
+            if _COMPACTED not in line:
+                continue
+            entry = _loads(line)
+            try:
+                when = datetime.datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+            except (TypeError, KeyError, ValueError, AttributeError):
+                continue
+            if entry.get("subtype") == "compact_boundary" and when >= since - 5:
+                return True
+    return False
+
+
 def usage_of(infos: list) -> dict:
     """Tokens and cost of one chat, over all its transcripts."""
     tokens = dict.fromkeys(USAGE_KEYS, 0)
@@ -305,10 +653,11 @@ def delete_session_files(session_id: str, paths: list):
     projects = PROJECTS.resolve()
     targets = []
     for path in map(Path, paths):
-        if path.name != session_id + ".jsonl" or path.resolve().parent.parent != projects:
+        if path.name != session_id + ".jsonl" or path.resolve().parent.parent not in (projects, ARCHIVE.resolve()):
             raise ValueError(f"refusing to delete {path}")
         targets += [path, path.with_suffix("")]
     targets += [CLAUDE_HOME / "file-history" / session_id, CLAUDE_HOME / "session-env" / session_id]
+    targets += list(ARCHIVE.glob(f"*/{session_id}.jsonl"))  # or the archive would bring it back
     for target in targets:
         if target.is_symlink() or target.is_file():
             target.unlink()
@@ -326,6 +675,7 @@ def append_custom_title(path: str, session_id: str, title: str):
 
 # Not copied into a fork: titles, names and summaries are the original's, and cost-state would
 # count the original's cost a second time. The CLI writes these with "type" as their first key.
+_SNAPSHOT_LINE = b'"prompt_snapshot"'  # the system prompt the CLI recorded (see precompact.named_state)
 _NOT_FORKED = tuple(b'{"type":"%s"' % kind for kind in (
     b"custom-title", b"ai-title", b"agent-name", b"agent-color", b"agent-setting", b"tag", b"summary",
     b"last-prompt", b"cost-state"))
@@ -353,25 +703,9 @@ def _line_of(path: str, uuid: str, until=None):
     return found
 
 
-def _link_or_copy(src, dst):
-    try:
-        os.link(src, dst)
-    except OSError:
-        shutil.copy2(src, dst)
-
-
-def fork(path: str, message: str, before: bool, new_id: str) -> str:
-    """Copy a chat up to one of its messages into a new chat new_id, as `claude --fork-session`
-    would, but cut there: up to and including the message, or, with before, up to the entry the
-    message follows (to write that prompt anew). Returns the new transcript's path.
-
-    The CLI resumes from the last entry and follows parentUuid back from it, so whatever else is
-    in the copy (abandoned branches of an earlier /rewind) stays out of the conversation. The
-    chat's file backups are copied too: the changes view and /rewind of the fork use them.
-    Line by line, as the CLI wrote them: a transcript can be large.
-    """
-    if not SESSION_ID.fullmatch(new_id):
-        raise ValueError(f"not a session id: {new_id}")
+def _cut(path: str, message: str, before: bool) -> tuple:
+    """(offset, entry) where a fork at message ends (see fork): after the message, or with before
+    after the entry it follows. LookupError, NoParent or ValueError as fork raises them."""
     found = _line_of(path, message)
     if found is None:
         raise LookupError(message)
@@ -383,9 +717,120 @@ def fork(path: str, message: str, before: bool, new_id: str) -> str:
         found = _line_of(path, parent, until=cut - 1)
         if found is None:
             raise NoParent(parent)
-        cut = found[0]
+    return found
+
+
+def _epoch_of(timestamp):
+    try:
+        return datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+_UUIDS = re.compile(rb'"uuid":"([0-9a-f-]{36})"')
+
+
+def state_at(path: str, message: str, before: bool, folder: str, now: str):
+    """What the chat's working state held where a fork at message ends (see fork): (bytes, or None
+    if there was no file then; the time of that message), from the CLI's backups of the files its
+    tools change (file-history; what /rewind restores). None if the transcript says nothing of it
+    after that point: the file as it is now (now, its path) is that state.
+
+    Before each prompt the CLI records the backup of every file its tools touched, as it is then
+    (entries "file-history-snapshot" for that prompt). The first such record after the cut that
+    has the state file (the one the system prompt named at the cut, or the one it uses now) holds it
+    as it was at the cut; a record for a message before the cut (an update during that turn) does
+    not count."""
+    cut, entry = _cut(path, message, before)
+    pattern = precompact.state_pattern(folder)
+    seen, named, cwd = set(), None, None
+    with open(path, "rb") as f:
+        at = 0
+        for line in f:
+            at += len(line)
+            if at <= cut:
+                seen.update(m.decode() for m in _UUIDS.findall(line))
+                key = precompact._snapshot_key(line, pattern)
+                if key is not None:
+                    named = key
+                if cwd is None and b'"cwd":"' in line:
+                    cwd = _str((_loads(line) or {}).get("cwd"))
+                continue
+            if not line.startswith(_SNAPSHOT):
+                continue
+            record = _loads(line) or {}
+            if record.get("messageId") in seen:
+                continue
+            snapshot = record.get("snapshot") if isinstance(record.get("snapshot"), dict) else {}
+            backups = snapshot.get("trackedFileBackups")
+            targets = {os.path.normpath(now)} | ({os.path.join(folder, named + ".md")} if named else set())
+            for key, backup in (backups.items() if isinstance(backups, dict) else ()):
+                backup = backup if isinstance(backup, dict) else {}
+                parent = _str(backup.get("realParentDir"))
+                full = key if os.path.isabs(key) else os.path.join(parent, os.path.basename(key)) if parent \
+                    else os.path.join(cwd or "", key)
+                if os.path.normpath(full) not in targets:
+                    continue
+                when = _epoch_of(entry.get("timestamp"))
+                name = _str(backup.get("backupFileName"))
+                if not name:
+                    return None, when  # the file was not there yet
+                try:
+                    return (FILE_HISTORY / Path(path).stem / name).read_bytes(), when
+                except OSError:
+                    return None  # the backup is gone: the file as it is now, as before
+    return None
+
+
+def patch_lines(path: str, needles, change) -> int:
+    """Change lines of a transcript where they lie, without rewriting the file: each whole line that
+    holds one of needles (bytes) becomes change(line), if that has the same length (else it stays).
+    The CLI may be appending to the file meanwhile; bytes written over in place leave its appends
+    alone, and a line it has not ended yet stays as it is. Returns how many."""
+    edits = []
+    with open(path, "rb") as f:
+        at = 0
+        for line in f:
+            if line.endswith(b"\n") and any(needle in line for needle in needles):
+                new = change(line)
+                if new != line and len(new) == len(line):
+                    edits.append((at, new))
+            at += len(line)
+    if edits:
+        with open(path, "r+b") as f:
+            for at, new in edits:
+                f.seek(at)
+                f.write(new)
+    return len(edits)
+
+
+def _link_or_copy(src, dst):
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def fork(path: str, message: str, before: bool, new_id: str, change=None) -> str:
+    """Copy a chat up to one of its messages into a new chat new_id, as `claude --fork-session`
+    would, but cut there: up to and including the message, or, with before, up to the entry the
+    message follows (to write that prompt anew). Returns the new transcript's path.
+    change(line) changes each line as it is copied: the fork's working state is its own, and its
+    conversation and the system prompt the CLI recorded (which it sends on resume, not the one it is
+    started with) name that one (see memory.Memory.moved).
+
+    The CLI resumes from the last entry and follows parentUuid back from it, so whatever else is
+    in the copy (abandoned branches of an earlier /rewind) stays out of the conversation. The
+    chat's file backups are copied too: the changes view and /rewind of the fork use them.
+    Line by line, as the CLI wrote them: a transcript can be large.
+    """
+    if not SESSION_ID.fullmatch(new_id):
+        raise ValueError(f"not a session id: {new_id}")
+    cut, _ = _cut(path, message, before)
     old = b'"sessionId":"' + Path(path).stem.encode() + b'"'
-    target = Path(path).with_name(new_id + ".jsonl")
+    # Next to the original, in the CLI's projects also for a chat only the archive still has.
+    target = (PROJECTS / Path(path).parent.name if is_kept(path) else Path(path).parent) / (new_id + ".jsonl")
+    target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")  # not *.jsonl: the index must not see it half written
     backups = FILE_HISTORY / Path(path).stem
     try:
@@ -396,7 +841,10 @@ def fork(path: str, message: str, before: bool, new_id: str) -> str:
                 if at > cut:
                     break
                 if not line.startswith(_NOT_FORKED):
-                    out.write(line.replace(old, b'"sessionId":"' + new_id.encode() + b'"'))
+                    line = line.replace(old, b'"sessionId":"' + new_id.encode() + b'"')
+                    if change:
+                        line = change(line)
+                    out.write(line)
         # The backups first: if they fail, no chat appears that is half there.
         if backups.is_dir():
             # Linked where the file system allows: the CLI writes a backup once and never changes it.
@@ -455,7 +903,9 @@ def _user_string_items(text: str):
         return [{"k": "command", "text": f"{command} {args}".strip()}]
     stdout = _tag(stripped, "local-command-stdout")
     if stdout is not None:
-        out = _ANSI.sub("", stdout).strip()
+        out = _HOOK_ECHO.sub(lambda m: m.group(1) + tr("CLIDAs Anweisungen und Arbeitsstand übergeben",
+                                                         "CLIDA's instructions and working state handed over"),
+                             _ANSI.sub("", stdout)).strip()
         return [{"k": "output", "text": _clip(out, TOOL_TEXT_LIMIT)}] if out else []
     bash = _tag(stripped, "bash-input")
     if bash is not None:
@@ -481,14 +931,27 @@ def _render_entry(entry: dict, items: list, tools: dict):
     kind, ts = entry.get("type"), entry.get("timestamp")
     uuid = entry.get("uuid")
     if kind == "system" and entry.get("subtype") == "compact_boundary":
-        items.append({"k": "divider", "text": tr("Kontext komprimiert", "Context compacted"), "ts": ts})
+        meta = entry.get("compactMetadata") or {}
+        compact = {"trigger": _str(meta.get("trigger")),
+                   "pre": meta.get("preTokens") if isinstance(meta.get("preTokens"), int) else None,
+                   "post": meta.get("postTokens") if isinstance(meta.get("postTokens"), int) else None}
+        items.append({"k": "divider", "text": tr("Kontext komprimiert", "Context compacted"), "ts": ts, "compact": compact})
         return
     if kind not in ("user", "assistant"):
         return
     content = (entry.get("message") or {}).get("content")
     if kind == "user":
         if entry.get("isCompactSummary"):
-            items.append({"k": "divider", "text": tr("Kontext komprimiert", "Context compacted"), "ts": ts})
+            # The summary that replaced the conversation, under the boundary just before it. Only by its
+            # entry's id: the window loads it when it is opened (see compact_summary).
+            if not _summary_text(content) or not _str(uuid):
+                return
+            last = items[-1] if items else None
+            if last and last.get("compact") is not None and "summary_id" not in last:
+                last["summary_id"] = uuid
+            else:
+                items.append({"k": "divider", "text": tr("Kontext komprimiert", "Context compacted"), "ts": ts,
+                              "compact": {}, "summary_id": uuid})
             return
         if entry.get("isMeta"):
             return

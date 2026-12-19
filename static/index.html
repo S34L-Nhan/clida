@@ -18,7 +18,8 @@
       <div class="sidebar-inner">
         <div class="side-head">
           <button class="icon-btn" data-action="toggle-sidebar" data-i18n-label="sidebar.collapse" data-keys="toggleSidebar" data-icon="panel"></button>
-          <span class="brand">CLIDA</span>
+          <button class="brand" data-action="home" data-i18n-label="home.open">CLIDA</button>
+          <button class="icon-btn f-sortChats" id="sort-chats" data-action="sort-chats" data-i18n-label="sort.run" data-icon="wand" hidden></button>
           <button class="icon-btn" data-action="new-folder" data-i18n-label="folder.new" data-icon="folderPlus"></button>
         </div>
         <button class="new-chat" data-action="new-chat" data-i18n-label="chat.new" data-keys="newChat"><span data-icon="plus"></span><span data-i18n="chat.new">Neuer Chat</span></button>
@@ -29,7 +30,11 @@
         <label class="search-mode" data-i18n-title="search.advancedHint"><input id="search-advanced" type="checkbox"> <span data-i18n="search.advanced">Erweiterte Suche</span></label>
         <nav id="session-list" class="session-list"></nav>
         <div class="side-foot">
+          <div id="retention" class="retention" role="status" hidden></div>
+          <div id="feature-notice" class="retention" role="status" hidden></div>
           <div id="cost-today" class="cost-today" hidden></div>
+          <button class="side-btn f-gitlab" data-action="merge-requests"><span data-icon="comment"></span><span data-i18n="mr.page">Merge Requests</span></button>
+          <button class="side-btn f-worktrees" data-action="worktrees"><span data-icon="tree"></span><span data-i18n="wt.page">Worktrees</span></button>
           <button class="side-btn" data-action="settings"><span data-icon="settings"></span><span data-i18n="settings">Einstellungen</span></button>
         </div>
       </div>
@@ -39,6 +44,7 @@
       <div class="tabbar">
         <div class="rail">
           <button class="icon-btn" data-action="toggle-sidebar" data-i18n-label="sidebar.expand" data-keys="toggleSidebar" data-icon="panel"></button>
+          <button class="icon-btn" data-action="home" data-i18n-label="home.open" data-icon="home"></button>
         </div>
         <div id="tabs" class="tabs" role="tablist"></div>
         <button class="icon-btn tab-new" data-action="new-chat" data-i18n-label="chat.new" data-keys="newChat" data-icon="add"></button>
@@ -46,12 +52,25 @@
       <div id="banner" class="banner" hidden></div>
       <div id="views" class="views">
         <div id="drop-hint" class="drop-hint" hidden></div>
-        <div id="empty" class="empty">
-          <h1 data-i18n="empty.title">Womit legen wir los?</h1>
-          <p><span data-i18n="empty.text">Starte einen neuen Chat oder öffne links einen früheren.</span><br><span data-i18n="empty.background">Laufende Sessions arbeiten im Hintergrund weiter, auch wenn ihr Tab geschlossen ist.</span></p>
-          <button class="btn primary" data-action="new-chat" data-i18n="chat.new">Neuer Chat</button>
-          <dl id="keys" class="keys"></dl>
-        </div>
+        <section id="home" class="home" aria-labelledby="home-title" hidden>
+          <div class="home-inner">
+            <header class="home-head">
+              <div>
+                <h1 id="home-title" data-i18n="empty.title">Womit legen wir los?</h1>
+                <p><span data-i18n="empty.text">Starte einen neuen Chat oder öffne links einen früheren.</span> <span data-i18n="empty.background">Laufende Sessions arbeiten im Hintergrund weiter, auch wenn ihr Tab geschlossen ist.</span></p>
+              </div>
+              <button class="btn primary" data-action="new-chat" data-i18n="chat.new">Neuer Chat</button>
+            </header>
+            <div class="home-grid f-startPage">
+              <div class="home-col">
+                <section id="home-cal" class="home-card cal"></section>
+                <section id="home-stats" class="home-card"></section>
+              </div>
+              <section id="home-day" class="home-card day"></section>
+            </div>
+            <dl id="keys" class="keys"></dl>
+          </div>
+        </section>
       </div>
     </main>
   </div>
@@ -68,15 +87,15 @@
         <label for="new-folder"><span data-i18n="new.folder">Ordner</span> <span class="muted" data-i18n="optional">(optional)</span></label>
         <select id="new-folder"></select>
       </div>
-      <label class="check-row" for="new-worktree"><input id="new-worktree" type="checkbox"> <span data-i18n="new.worktree">In eigenem Git-Worktree</span></label>
-      <div id="new-worktree-box" class="worktree-choice" hidden>
+      <label class="check-row f-worktrees" for="new-worktree"><input id="new-worktree" type="checkbox"> <span data-i18n="new.worktree">In eigenem Git-Worktree</span></label>
+      <div id="new-worktree-box" class="worktree-choice f-worktrees" hidden>
         <label class="check-row" for="new-wt-new"><input id="new-wt-new" name="new-wt-mode" type="radio" value="new"> <span data-i18n="new.wtNew">Neuer Branch clida/… von</span></label>
         <input id="new-base" class="branch-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="new.basePlaceholder" data-i18n-label="new.wtNew">
         <label class="check-row" for="new-wt-existing"><input id="new-wt-existing" name="new-wt-mode" type="radio" value="existing"> <span data-i18n="new.wtExisting">Bestehender Branch</span></label>
         <input id="new-branch" class="branch-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="new.branchPlaceholder" data-i18n-label="new.wtExisting">
         <div class="branch-fetch"><button type="button" id="new-fetch" class="link-btn"><span data-icon="refresh"></span><span data-i18n="branches.fetch">Branches vom Remote holen (git fetch)</span></button><span id="new-fetch-state" class="fetch-state"></span></div>
       </div>
-      <p class="dialog-hint" data-i18n="new.worktreeHint"></p>
+      <p class="dialog-hint f-worktrees" data-i18n="new.worktreeHint"></p>
       <p id="new-error" class="error" role="alert"></p>
       <div class="dialog-actions">
         <button type="button" class="btn" value="cancel" data-action="close-dialog" data-i18n="cancel">Abbrechen</button>
@@ -120,10 +139,12 @@
     </div>
     <div class="settings-tabs" role="tablist">
       <button type="button" role="tab" data-settings-tab="general" data-i18n="settings.tabGeneral">Allgemein</button>
+      <button type="button" role="tab" data-settings-tab="features" data-i18n="settings.tabFeatures">Funktionen</button>
       <button type="button" role="tab" data-settings-tab="keys" data-i18n="settings.tabKeys">Tastenkürzel</button>
       <button type="button" role="tab" data-settings-tab="connectors" data-i18n="settings.tabConnectors">Konnektoren</button>
     </div>
     <div id="settings-body"></div>
+    <div id="features-body" class="keys-body" hidden></div>
     <div id="keys-body" class="keys-body" hidden></div>
     <div id="connectors-body" class="keys-body" hidden></div>
     <p id="settings-error" class="error" role="alert"></p>
@@ -136,6 +157,22 @@
       <button type="button" id="keys-discard" class="btn" data-i18n="kb.discard">Verwerfen</button>
       <button type="button" id="keys-save" class="btn primary" data-i18n="save">Speichern</button>
     </div>
+  </dialog>
+
+  <dialog id="mr-dialog" class="dialog settings wide" aria-labelledby="mr-title">
+    <div class="dialog-head">
+      <h2 id="mr-title" data-i18n="mr.page">Merge Requests</h2>
+      <button type="button" class="icon-btn" data-action="close-dialog" data-i18n-label="close" data-icon="x"></button>
+    </div>
+    <div id="mr-body" class="keys-body"></div>
+  </dialog>
+
+  <dialog id="wt-dialog" class="dialog settings wide" aria-labelledby="wt-title">
+    <div class="dialog-head">
+      <h2 id="wt-title" data-i18n="wt.page">Worktrees</h2>
+      <button type="button" class="icon-btn" data-action="close-dialog" data-i18n-label="close" data-icon="x"></button>
+    </div>
+    <div id="wt-body" class="keys-body"></div>
   </dialog>
 
   <input id="attach-input" type="file" multiple hidden>

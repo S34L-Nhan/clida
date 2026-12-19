@@ -13,8 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from . import ROOT, ws
-from .app import HttpError
-from .settings import tr
+from .app import HttpError, feature_refused
+from .settings import blocked_by, switched_off, tr
 
 STATIC = ROOT / "static"
 MODULES = ROOT / "node_modules"
@@ -35,6 +35,7 @@ SID = r"(?P<sid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
 FID = r"(?P<fid>f[0-9a-f]{12})"
 NID = r"(?P<nid>n[0-9a-f]{12})"
 WID = r"(?P<wid>[0-9a-f]{16})"
+UID = r"(?P<uid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"  # a transcript entry
 WINDOW_HEADER = re.compile(r"[0-9a-f]{16}")
 ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name in [
     ("GET", r"/", "index"),
@@ -48,6 +49,20 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("GET", r"/api/search", "search"),
     ("GET", rf"/api/sessions/{SID}/messages", "messages"),
     ("GET", rf"/api/sessions/{SID}/changes", "changes"),
+    ("GET", rf"/api/sessions/{SID}/where", "where"),
+    ("GET", r"/api/mr", "mr_state"),
+    ("GET", r"/api/mrs", "mr_inbox"),
+    ("POST", r"/api/mrs/action", "mr_action"),
+    ("GET", r"/api/repos", "repos"),
+    ("GET", r"/api/worktrees", "worktree_list"),
+    ("POST", r"/api/worktrees/remove", "worktree_remove"),
+    ("POST", r"/api/worktrees/pull", "worktree_pull"),
+    ("POST", r"/api/worktrees/size", "worktree_size"),
+    ("GET", r"/api/journal/month", "journal_month"),
+    ("GET", r"/api/journal/day", "journal_day"),
+    ("POST", r"/api/journal/summary", "journal_summary"),
+    ("GET", r"/api/retention", "retention"),
+    ("PUT", r"/api/retention", "set_retention"),
     ("PUT", rf"/api/sessions/{SID}/title", "rename"),
     ("PUT", rf"/api/sessions/{SID}/folder", "move_session"),
     ("PUT", rf"/api/sessions/{SID}/archived", "archive_session"),
@@ -59,6 +74,8 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("DELETE", rf"/api/sessions/{SID}/worktree", "remove_worktree"),
     ("POST", rf"/api/sessions/{SID}/commit", "commit"),
     ("POST", rf"/api/sessions/{SID}/push", "push"),
+    ("GET", rf"/api/sessions/{SID}/memory", "memory"),
+    ("GET", rf"/api/sessions/{SID}/summaries/{UID}", "compact_summary"),
     ("GET", rf"/api/sessions/{SID}/notes", "notes"),
     ("PUT", rf"/api/sessions/{SID}/notes/session", "session_note"),
     ("POST", rf"/api/sessions/{SID}/notes", "add_note"),
@@ -67,6 +84,7 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("POST", r"/api/folders", "create_folder"),
     ("PUT", rf"/api/folders/{FID}", "rename_folder"),
     ("DELETE", rf"/api/folders/{FID}", "delete_folder"),
+    ("POST", r"/api/folders/sort", "sort_chats"),
     ("GET", r"/api/settings", "settings"),
     ("PUT", r"/api/settings", "update_settings"),
     ("GET", r"/api/keybindings", "keybindings"),
@@ -84,6 +102,44 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("POST", rf"/api/terminals/{SID}/prompt", "send_prompt"),
     ("GET", rf"/ws/terminals/{SID}", "attach"),
 ]]
+
+# The routes of features the settings switch off (settings.FEATURES): refused while the feature is
+# off in effect (settings.effective: also while one it requires is off). Routes that finish what was
+# begun stay open: a chat's worktree can still be merged and removed, an archived chat resumed. Two
+# features are checked inside routes that stay open: worktrees in start_terminal (a new chat in a
+# worktree), connectors in connector_action (all but revoking).
+FEATURE_ROUTES = {
+    "journal_month": "startPage",
+    "journal_day": "startPage",
+    "journal_summary": "standupSummary",
+    "sort_chats": "sortChats",
+    "retention": "keepChats",
+    "set_retention": "keepChats",
+    "mr_state": "gitlab",
+    "mr_inbox": "gitlab",
+    "mr_action": "gitlab",
+    "branches": "worktrees",
+    "fetch_branches": "worktrees",
+    "add_worktree": "worktrees",
+    "repos": "worktrees",
+    "worktree_list": "worktrees",
+    "worktree_remove": "worktrees",
+    "worktree_pull": "worktrees",
+    "worktree_size": "worktrees",
+    "commit": "commitPush",
+    "push": "commitPush",
+    "fork": "fork",
+    "rewind_files": "restoreFiles",
+}
+
+
+def feature_off(settings: dict, route: str):
+    """The switched-off feature that keeps the route's feature from working (itself, or one it
+    requires); None if it works or the route belongs to none."""
+    name = FEATURE_ROUTES.get(route)
+    return blocked_by(settings, name) if name else None
+
+
 mimetypes.add_type("text/javascript", ".mjs")
 
 LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>CLIDA</title>
@@ -153,11 +209,14 @@ class Handler(BaseHTTPRequestHandler):
             for route_method, pattern, name in ROUTES:
                 match = pattern.match(url.path)
                 if match and route_method == method:
+                    off = feature_off(self.desk.settings.snapshot(), name)
+                    if off:
+                        raise feature_refused(off)
                     return getattr(self, "route_" + name)(**match.groupdict())
             # The code tells the page that this server runs older code than the page itself.
             self._send_json(404, {"error": tr("Nicht gefunden", "Not found"), "code": "no_route"})
         except HttpError as e:
-            self._send_json(e.status, {"error": e.message, **({"code": e.code} if e.code else {})})
+            self._send_json(e.status, {"error": e.message, **({"code": e.code} if e.code else {}), **e.extra})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:
@@ -250,7 +309,15 @@ class Handler(BaseHTTPRequestHandler):
     # -- routes -----------------------------------------------------------------------------
 
     def route_index(self):
-        self._file(STATIC / "index.html")
+        # The features switched off go on <html> as the page comes (data-off, see app.css): their
+        # controls never show for a moment before the window has loaded the settings.
+        try:
+            page = (STATIC / "index.html").read_text()
+        except OSError:
+            raise HttpError(404, tr("Nicht gefunden", "Not found"))
+        off = " ".join(switched_off(self.desk.settings.snapshot()))
+        page = page.replace("<html ", f'<html data-off="{off}" ', 1)
+        self._send(200, page.encode(), "text/html; charset=utf-8")
 
     def route_static(self, name):
         if name.startswith("."):
@@ -289,6 +356,42 @@ class Handler(BaseHTTPRequestHandler):
         brief = parse_qs(urlsplit(self.path).query).get("brief", [""])[0] == "1"
         self._send_json(200, self.desk.changes(sid, brief))
 
+    def _query(self, name: str) -> str:
+        return parse_qs(urlsplit(self.path).query).get(name, [""])[0]
+
+    def route_where(self, sid):
+        self._send_json(200, self.desk.where(sid))
+
+    def route_mr_state(self):
+        self._send_json(200, self.desk.mr_state(self._query("url"), fresh=self._query("fresh") == "1"))
+
+    def route_mr_inbox(self):
+        self._send_json(200, self.desk.mr_inbox(fresh=self._query("fresh") == "1", last=self._query("last") == "1"))
+
+    def route_mr_action(self):
+        self._send_json(200, self.desk.mr_action(self._body()))
+
+    def route_repos(self):
+        self._send_json(200, {"repos": self.desk.repos()})
+
+    def route_worktree_list(self):
+        self._send_json(200, self.desk.worktree_list(self._query("top")))
+
+    def route_worktree_remove(self):
+        self._send_json(200, self.desk.worktree_remove(self._body()))
+
+    def route_worktree_pull(self):
+        self._send_json(200, self.desk.worktree_pull(self._body()))
+
+    def route_worktree_size(self):
+        self._send_json(200, self.desk.worktree_size(self._body()))
+
+    def route_retention(self):
+        self._send_json(200, self.desk.retention())
+
+    def route_set_retention(self):
+        self._send_json(200, self.desk.set_retention(self._body()))
+
     def route_rename(self, sid):
         self._send_json(200, self.desk.rename(sid, self._body().get("title")))
 
@@ -323,6 +426,12 @@ class Handler(BaseHTTPRequestHandler):
     def route_rewind_files(self, sid):
         self._send_json(200, self.desk.rewind_files(sid, self._body()))
 
+    def route_compact_summary(self, sid, uid):
+        self._send_json(200, self.desk.compact_summary(sid, uid))
+
+    def route_memory(self, sid):
+        self._send_json(200, self.desk.memory_of(sid))
+
     def route_notes(self, sid):
         self._send_json(200, self.desk.notes_of(sid))
 
@@ -346,6 +455,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_delete_folder(self, fid):
         self._send_json(200, self.desk.delete_folder(fid))
+
+    def route_journal_month(self):
+        self._send_json(200, self.desk.journal_month(self._query("m")))
+
+    def route_journal_day(self):
+        self._send_json(200, self.desk.journal_day(self._query("d")))
+
+    def route_journal_summary(self):
+        self._send_json(200, self.desk.journal_summary(self._body()))
+
+    def route_sort_chats(self):
+        self._send_json(200, self.desk.sort_chats())
 
     def route_settings(self):
         self._send_json(200, self.desk.get_settings())
@@ -425,12 +546,12 @@ class Handler(BaseHTTPRequestHandler):
             while True:
                 is_text, payload = sock.recv()
                 if not is_text:
-                    term.write(payload)
+                    self.desk.type_into(term, payload)
                     continue
                 try:
                     msg = json.loads(payload)
                     if msg.get("t") == "i":
-                        term.write(str(msg.get("d", "")).encode())
+                        self.desk.type_into(term, str(msg.get("d", "")).encode())
                     elif msg.get("t") == "r":
                         term.resize(int(msg.get("c", 0)), int(msg.get("r", 0)))
                 except (ValueError, TypeError, AttributeError, OverflowError):

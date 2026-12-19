@@ -22,7 +22,10 @@ const ICONS = {
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   folderPlus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v5M9.5 13h5"/></svg>',
+  wand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l9.5-9.5"/><path d="M16 3.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z"/><path d="M20 13.5v3M18.5 15h3"/><path d="M8.5 3.5v3M7 5h3"/></svg>',
   chevronRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+  chevronLeft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V20h12V9.5"/><rect x="9.5" y="13" width="5" height="4.5" rx="0.6"/></svg>',
   chevronDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
   archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>',
@@ -30,6 +33,7 @@ const ICONS = {
   pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v10l-6 6H5z"/><path d="M13 20v-6h6"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>',
+  memory: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM9 11h6M9 15h4"/></svg>',
   paperclip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
@@ -65,6 +69,8 @@ function dates() {
     short: new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }),
     clock: new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' }),
     day: new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric' }),
+    long: new Intl.DateTimeFormat(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+    weekday: new Intl.DateTimeFormat(locale(), { weekday: 'short' }),
   };
   return DATE_FORMATS[locale()];
 }
@@ -225,7 +231,11 @@ async function api(method, path, body, { timeout = 0, signal = null } = {}) {
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
-    const err = new Error(staleServer(res.status, data) ? t('restartNeeded') : data?.error || `HTTP ${res.status}`);
+    const off = data?.code === 'feature_off';
+    // The window thought it on: its switches are stale. Several refusals at once load them once.
+    if (off && Date.now() - (state.settingsTried || 0) > 2000) reloadSettings();
+    const err = new Error(staleServer(res.status, data) ? t('restartNeeded')
+      : off && data.feature ? t('feat.refused', { name: t(`feat.${data.feature}`) }) : data?.error || `HTTP ${res.status}`);
     err.status = res.status;
     err.code = data?.code;
     throw err;
@@ -249,6 +259,9 @@ function applyStatus(data) {
     state.boot ||= data.boot;
     if (data.boot !== state.boot) reloadSafely();
   }
+  // Settings changed in another window, or not loaded yet (a failed load tries again after 20 s).
+  if (data.settings != null && data.settings !== state.settingsRevision && state.claimed
+      && Date.now() - (state.settingsTried || 0) > (state.settingsRevision == null ? 20000 : 0)) reloadSettings();
   state.terminals = new Map(data.terminals.map((row) => [row.id, row]));
   state.bySession = new Map(data.terminals.filter((row) => row.status !== 'exited').map((row) => [row.session_id, row]));
   state.external = new Map(data.external.map((e) => [e.session_id, e]));
@@ -316,6 +329,8 @@ function afterTurn() {
   if (tab && tab.view === 'history' && tab.loaded) loadHistory(tab, { quiet: true });
   for (const other of state.tabs) if (other !== tab && other.loaded) other.stale = true;  // reload when shown
   for (const other of state.tabs) loadChanges(other);  // the header and the switch show its counts
+  for (const other of state.tabs) loadWhere(other);  // a commit, a new branch, EnterWorktree
+  for (const other of state.tabs) loadMemory(other);  // Claude may have brought its working state up to date
 }
 
 // The tab's terminal is gone (server restart, or forgotten after it ended): it shows the chat's
@@ -345,6 +360,7 @@ async function refreshSessions() {
     return;
   }
   if (seq !== state.sessionsSeq) return;  // a newer load or a local change came in meanwhile
+  if (state.byId.size && !state.sortingChats) tellSorted(data.sessions);
   state.home = data.home;
   state.sessions = data.sessions;
   state.byId = new Map(data.sessions.map((s) => [s.id, s]));
@@ -355,6 +371,7 @@ async function refreshSessions() {
   if (!state.renaming && !state.dragging) renderSidebar();
   paint();
   if (finished) afterTurn();
+  if (homeShown() && feature('startPage')) loadJournal({ quiet: true });  // today goes on
 }
 
 // Change sidebar data on the server. Loads that are still on the way carry the old state,
@@ -649,6 +666,7 @@ function renderSidebar() {
     nodes.push(sessionItem(s));
   }
   if (archived.length) nodes.push(archiveNode(archived, query ? true : store.get('archiveOpen', false)));
+  $('#sort-chats').hidden = !state.folders.length || !state.sessions.some((s) => !s.archived && !byFolder.has(s.folder));
   if (query && searchAdvanced && state.searchIndexing === query) nodes.unshift(el('div', 'list-note', t('search.indexing')));
   if (!nodes.length) nodes.push(el('div', 'list-empty', t(query ? 'list.noMatches' : 'list.empty')));
   const focused = document.activeElement?.closest('#session-list .item, #session-list .folder-head, #session-list .archive-head');
@@ -669,7 +687,8 @@ function focusSidebar(key) {
 function sessionItem(s) {
   const item = el('div', 'item');
   item.dataset.id = s.id;
-  item.title = [s.note && t('note.tooltip', { note: s.note }), s.first_prompt?.slice(0, 300)].filter(Boolean).join('\n\n');
+  item.title = [s.note && t('note.tooltip', { note: s.note }), s.first_prompt?.slice(0, 300), s.sorted && sortedWhy(s.sorted)]
+    .filter(Boolean).join('\n\n');
   const text = el('div', 'item-text');
   const title = el('div', 'item-title', s.title);
   const hit = hitFor(s.id, searchQuery());
@@ -684,6 +703,10 @@ function sessionItem(s) {
     const mark = el('span', 'note-mark');
     mark.append(icon('note'));
     meta.prepend(mark);
+  }
+  if (s.ghost) {
+    item.classList.add('ghost');
+    meta.prepend(el('span', 'item-tag', t('ghost.tag')));
   }
   text.append(title, meta);
   if (hit) text.append(hitLine(hit));
@@ -902,6 +925,55 @@ function expandFolder(folderId) {
   store.set('collapsedFolders', collapsed);
 }
 
+// The sidebar's button: the chats in no folder go where a rule or Claude places them (sorting.py);
+// what fits nowhere stays. Claude may take a while, so the button pulses until then.
+async function sortChats() {
+  if (state.sortingChats) return;
+  state.sortingChats = true;
+  const button = $('#sort-chats');
+  button.classList.add('sorting');
+  button.disabled = true;
+  toast(t('sort.running'));
+  let result;
+  try {
+    result = await change('POST', '/api/folders/sort');
+    // Before the sidebar load change() started comes back, so tellSorted does not name them again.
+    for (const m of result.moved) {
+      const s = state.byId.get(m.id);
+      if (s) s.folder = m.folder;
+    }
+  } catch (e) {
+    toast(e.message);
+    return;
+  } finally {
+    state.sortingChats = false;
+    button.classList.remove('sorting');
+    button.disabled = false;
+  }
+  for (const folder of new Set(result.moved.map((m) => m.folder))) expandFolder(folder);
+  const said = [t('sort.done', { n: result.moved.length, left: result.left })];
+  if (result.error) said.push(t('sort.failed', { error: result.error }));
+  toast(said.join(' '));
+}
+
+// After a sidebar load: a chat that automatic sorting put into a folder since the last one is
+// named, and its folder opened, so it does not just vanish from the list.
+function tellSorted(sessions) {
+  const moved = sessions.filter((s) => s.sorted && s.folder && state.byId.has(s.id) && !state.byId.get(s.id).folder);
+  if (!moved.length) return;
+  for (const s of moved) expandFolder(s.folder);
+  const folderName = (id) => state.folders.find((f) => f.id === id)?.name || '';
+  toast(moved.length === 1 ? t('sort.moved', { title: moved[0].title, folder: folderName(moved[0].folder) })
+    : t('sort.movedMany', { n: moved.length }));
+}
+
+// Why sorting put a chat into its folder, for its tooltip.
+function sortedWhy(sorted) {
+  if (sorted.by !== 'rule' || !sorted.reason) return t('sort.byClaude');
+  const [kind, ...rest] = sorted.reason.split(':');
+  return t(`sort.by.${kind}`, { name: rest.join(':') });
+}
+
 async function setArchived(sid, archived) {
   try {
     await change('PUT', `/api/sessions/${sid}/archived`, { archived });
@@ -1074,7 +1146,6 @@ function setCollapsed(collapsed) {
   $('#app').classList.toggle('collapsed', collapsed);
   $('.sidebar').inert = collapsed;  // 0 px wide, but Tab would still walk through its entries
   store.set('collapsed', collapsed);
-  setTimeout(() => fitTab(activeTab()), 200);
 }
 
 // ---- tabs ---------------------------------------------------------------------------------
@@ -1111,7 +1182,9 @@ function addTab(id, view, sid = id) {
   state.tabs.push(tab);
   saveTabs();
   loadNotes(tab);
+  loadMemory(tab);
   loadChanges(tab);  // the header shows the branch, the switch the number of changed files
+  loadWhere(tab);  // the bar under the header: branch, uncommitted files
   return tab;
 }
 
@@ -1160,7 +1233,7 @@ function buildView(tab) {
   resume.onclick = () => resumeTab(tab);
   const stop = el('button', 'btn danger');
   stop.onclick = () => stopTab(tab);
-  const moveBtn = el('button', 'icon-btn');
+  const moveBtn = el('button', 'icon-btn f-worktrees');
   moveBtn.append(icon('branch'));
   moveBtn.onclick = () => openMoveDialog(tab);
   actions.append(refresh, noteBtn, attach, moveBtn, resume, stop);
@@ -1178,15 +1251,22 @@ function buildView(tab) {
   const overlay = el('div', 'term-overlay');
   overlay.hidden = true;
   termWrap.append(termHost, overlay);
-  body.append(hist, changesPane, termWrap);
+  // The note on the session while it is written over the terminal (see editSessionNote).
+  const noteFloat = el('div', 'note-float');
+  noteFloat.hidden = true;
+  body.append(hist, changesPane, termWrap, noteFloat);
   const worktreeBar = el('div', 'worktree-bar');
   worktreeBar.hidden = true;
+  const ctxBar = el('div', 'ctx-bar');
+  ctxBar.hidden = true;
   const sessionNote = el('div', 'session-note');
   sessionNote.hidden = true;
-  root.append(head, worktreeBar, sessionNote, body);
+  const memoryBar = el('div', 'memory-bar');
+  memoryBar.hidden = true;
+  root.append(head, worktreeBar, ctxBar, sessionNote, memoryBar, body);
   $('#views').append(root);
   Object.assign(tab, { root, title, meta, widthCtl, widthRange, histBtn, termBtn, changesBtn, refresh, attach, noteBtn,
-    moveBtn, resume, stop, worktreeBar, sessionNote, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
+    moveBtn, resume, stop, worktreeBar, ctxBar, sessionNote, noteFloat, memoryBar, hist, histInner, changesPane, changesInner, termWrap, termHost, overlay });
   labelView(tab);
 }
 
@@ -1216,6 +1296,7 @@ function activate(id) {
   saveTabs();
   paint();
   showView(tab);
+  loadWhere(tab);
 }
 
 function showView(tab) {
@@ -1461,7 +1542,7 @@ function paintView(tab) {
   tab.changesBtn.classList.toggle('on', showChanges);
   tab.termBtn.disabled = !row;
   tab.termBtn.title = row ? '' : t('view.resumeFirst');
-  tab.resume.hidden = live;
+  tab.resume.hidden = live || !!session?.ghost;  // only its prompts are left: nothing to resume
   tab.stop.hidden = !live;
   tab.refresh.hidden = showTerm;
   tab.attach.hidden = !(showTerm && live);
@@ -1471,16 +1552,22 @@ function paintView(tab) {
   tab.hist.hidden = showTerm || showChanges;
   tab.changesPane.hidden = !showChanges;
   tab.termWrap.hidden = !showTerm;
+  tab.root.classList.toggle('term-shown', showTerm);  // the working state floats over it (app.css)
   // A tab opened before any answer knew its terminal: attach it once the row is there.
   if (showTerm && row.status !== 'exited' && !tab.term && tab.id === state.active) ensureTerminal(tab);
   renderWorktreeBar(tab);
+  renderContextBar(tab);
 }
 
 function paint() {
   renderTabs();
   paintSidebar();
   for (const tab of state.tabs) paintView(tab);
-  $('#empty').hidden = state.tabs.length > 0;
+  // The start page whenever no tab is shown; loaded each time it comes up.
+  const home = !activeTab();
+  const coming = home && $('#home').hidden;
+  $('#home').hidden = !home;
+  if (coming && feature('startPage')) loadJournal();
   const today = $('#cost-today');
   today.hidden = !state.costToday;
   if (state.costToday) {
@@ -1526,7 +1613,7 @@ function askNotifyPermission() {
     Notification.requestPermission().catch(() => {}).finally(() => {
       state.notifyAsking = false;
       // Its hint says whether they are allowed now; the focus stays on the setting.
-      if ($('#settings-dialog').open) renderSettings(document.activeElement?.id?.replace(/^setting-/, '') || null);
+      if ($('#settings-dialog').open && !document.activeElement?.matches('.settings-area')) renderSettings();
       askNotifyPermission();  // dismissed: still "default"
     });
   };
@@ -1738,7 +1825,7 @@ async function loadHistory(tab, { quiet = false } = {}) {
   if (!quiet) tab.histInner.replaceChildren(el('div', 'loading', t('history.loading')));
   let data;
   try {
-    [data] = await Promise.all([api('GET', `/api/sessions/${sid}/messages`), loadNotes(tab, { render: false })]);
+    [data] = await Promise.all([api('GET', `/api/sessions/${sid}/messages`), loadNotes(tab, { render: false }), loadMemory(tab)]);
   } catch (e) {
     tab.histInner.replaceChildren(el('div', 'empty-note', e.message));
     tab.jumpTo = null;
@@ -1802,6 +1889,10 @@ function renderHistory(tab, { keepPlace = false } = {}) {
     const live = state.terminals.has(tab.id);
     nodes.push(el('div', 'empty-note', t(live ? 'history.emptyLive' : 'history.empty')));
   }
+  // Claude's last answer, if nothing was said after it: a form under it answers its questions.
+  let last = items.length - 1;
+  while (last >= 0 && (items[last].k === 'tool' || items[last].k === 'thinking')) last--;
+  const asking = last >= start && items[last].k === 'assistant' && items[last].uid ? last : -1;
   let steps = null;
   for (let i = start; i < items.length; i++) {
     const item = items[i];
@@ -1817,6 +1908,10 @@ function renderHistory(tab, { keepPlace = false } = {}) {
     const [node, ...cards] = withNotes(tab, item);
     node.dataset.index = String(i);
     nodes.push(node, ...cards);
+    if (i === asking) {
+      const form = answerForm(tab, item);
+      if (form) nodes.push(form);
+    }
   }
   // Notes whose message is no longer in the transcript still deserve a place.
   const shown = new Set(items.map((item) => item.uid));
@@ -1840,6 +1935,64 @@ function renderHistory(tab, { keepPlace = false } = {}) {
   focused?.focus({ preventScroll: true });
   restorePlace(tab, place, keepPlace);
   tab.shownSignature = historySignature(tab);
+}
+
+// ---- working state ------------------------------------------------------------------------
+// Claude's own notes on where the work stands: a file CLIDA names in the system prompt of each CLI
+// it starts and puts into every compaction's summary (clida/memory.py). Unlike the notes below,
+// Claude writes and reads it; here it is only shown, folded to one line unless opened.
+
+async function loadMemory(tab) {
+  try {
+    tab.memory = await api('GET', `/api/sessions/${tabSession(tab)}/memory`);
+  } catch {
+    return;  // a server from before the working state: no bar
+  }
+  renderMemory(tab);
+}
+
+// Its first line of text, without the Markdown around it: what the folded bar shows.
+const memoryPreview = (text) => text.split('\n').map((line) => line.replace(/^[\s#>*+-]+|\*\*|`/g, '').trim()).find(Boolean) || '';
+
+function renderMemory(tab) {
+  const bar = tab.memoryBar;
+  const data = tab.memory;
+  const text = data?.text?.trim();
+  if (!text) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    tab.memoryShown = null;
+    return;
+  }
+  const open = store.get('memoryOpen', false);
+  const shown = JSON.stringify([language(), open, data.text, data.mtime, data.handover]);
+  if (shown === tab.memoryShown) return;  // unchanged: it keeps where it is scrolled to
+  tab.memoryShown = shown;
+  bar.hidden = false;
+  bar.classList.toggle('open', open);
+  const head = el('button', 'memory-head');
+  head.type = 'button';
+  // How it went into the last compaction (the hook's own report, see Desk._handover).
+  const handover = data.handover;
+  const lost = handover && handover.status !== 'ok';
+  head.title = [t('memory.tooltip', { path: data.path }),
+    handover?.status === 'ok' ? t('memory.handover', { time: timeLabel(handover.at) }) : '',
+    lost ? t(`memory.handover.${handover.status}`, { time: timeLabel(handover.at), error: handover.error || '' }) : ''].filter(Boolean).join('\n');
+  head.setAttribute('aria-expanded', String(open));
+  head.append(icon(open ? 'chevronDown' : 'chevronRight'), icon('memory'), el('span', 'memory-title', t('memory.title')));
+  if (lost) head.append(el('span', 'memory-warn', t('memory.notHandedOver')));
+  if (!open) head.append(el('span', 'memory-preview', memoryPreview(text)));
+  head.append(el('span', 'memory-meta', t('memory.updated', { time: timeLabel(data.mtime) })));
+  head.onclick = () => {
+    store.set('memoryOpen', !open);
+    for (const other of state.tabs) renderMemory(other);  // one choice for every chat
+  };
+  bar.replaceChildren(head);
+  if (open) {
+    const body = el('div', 'md memory-body');
+    renderMarkdown(body, data.truncated ? `${data.text}\n\n…` : data.text);
+    bar.append(body);
+  }
 }
 
 // ---- notes --------------------------------------------------------------------------------
@@ -1932,7 +2085,14 @@ function renderSessionNote(tab) {
 
 function editSessionNote(tab) {
   const bar = tab.sessionNote;
-  if (bar.querySelector('.note-editor')) return;
+  if (bar.querySelector('.note-editor') || tab.noteFloat.querySelector('.note-editor')) return;
+  const close = () => {
+    const floated = !tab.noteFloat.hidden;
+    tab.noteFloat.hidden = true;
+    tab.noteFloat.replaceChildren();
+    renderSessionNote(tab);
+    if (floated) tab.term?.focus();  // back to where the user was typing
+  };
   const save = async (body) => {
     try {
       const res = await change('PUT', `/api/sessions/${tabSession(tab)}/notes/session`, { body });
@@ -1941,24 +2101,33 @@ function editSessionNote(tab) {
       toast(e.message);
       return;
     }
-    renderSessionNote(tab);
+    close();
   };
+  const editor = noteEditor({
+    initial: tab.notes.session?.body || '',
+    onSave: save,
+    onCancel: close,
+    onDelete: tab.notes.session ? () => save('') : null,
+    flush: (body) => api('PUT', `/api/sessions/${tabSession(tab)}/notes/session`, { body }),
+  });
+  // Over the terminal it floats, as the working state does: a bar that grows would take rows from
+  // the terminal, and the CLI would draw its whole screen anew as it opens and again as it closes.
+  if (tab.root.classList.contains('term-shown')) {
+    tab.noteFloat.replaceChildren(editor);
+    tab.noteFloat.hidden = false;
+    return;
+  }
   bar.onclick = null;
   bar.hidden = false;
   bar.title = '';
-  bar.replaceChildren(noteEditor({
-    initial: tab.notes.session?.body || '',
-    onSave: save,
-    onCancel: () => renderSessionNote(tab),
-    onDelete: tab.notes.session ? () => save('') : null,
-    flush: (body) => api('PUT', `/api/sessions/${tabSession(tab)}/notes/session`, { body }),
-  }));
+  bar.replaceChildren(editor);
 }
 
 // A user or assistant message, with its buttons (fork from here, restore the files, add a note)
 // and the notes anchored to it.
 function withNotes(tab, item) {
-  const node = renderItem(item);
+  const node = renderItem(item, tab);
+  if (item.k === 'assistant') enhanceAnswerBlocks(tab, node);
   if (!item.uid || (item.k !== 'user' && item.k !== 'assistant')) return [node];
   const wrap = el('div', `msg-wrap ${item.k}`);
   wrap.dataset.uid = item.uid;
@@ -1994,13 +2163,13 @@ function withNotes(tab, item) {
     wrap.after(editor);
   };
   const tools = el('div', 'msg-tools');
-  const fork = el('button', 'icon-btn');
+  const fork = el('button', 'icon-btn f-fork');
   fork.title = t(item.k === 'user' ? 'fork.beforeHint' : 'fork.afterHint');
   fork.append(icon('fork'));
   fork.onclick = () => forkAt(tab, item);
   tools.append(fork);
   if (item.k === 'user') {
-    const rewind = el('button', 'icon-btn');
+    const rewind = el('button', 'icon-btn f-restoreFiles');
     rewind.title = t('rewind.hint');
     rewind.append(icon('restore'));
     rewind.onclick = () => rewindTo(tab, item);
@@ -2066,7 +2235,43 @@ function noteCard(tab, note, withPreview = false) {
   return card;
 }
 
-function renderItem(item) {
+// Where the context was compacted: how (by hand or by the CLI), from how many tokens to how many,
+// and the summary that replaced the conversation, folded. The summary is loaded when first opened
+// (it can be long, and most stay shut) and kept in the tab, so a re-render shows it at once.
+function compaction(item, tab) {
+  const { trigger, pre, post } = item.compact;
+  const parts = [item.text];
+  if (trigger === 'auto' || trigger === 'manual') parts.push(t(`compact.trigger.${trigger}`));
+  if (pre && post) parts.push(`${count(pre)} → ${count(post)}`);
+  if (!item.summary_id || !tab) return el('div', 'divider', parts.join(' · '));
+  parts.push(t('compact.summary'));
+  const box = el('details', 'compaction');
+  box.dataset.key = `c${item.summary_id}`;
+  box.append(el('summary', 'divider', parts.join(' · ')));
+  box.fill = () => {  // on first open; also called directly when a re-render opens it again
+    if (box.dataset.filled) return;
+    box.dataset.filled = '1';
+    const body = box.querySelector('.compaction-body') || box.appendChild(el('div', 'md compaction-body'));
+    tab.summaries ??= new Map();
+    const known = tab.summaries.get(item.summary_id);
+    if (known !== undefined) {
+      renderMarkdown(body, known);
+      return;
+    }
+    body.replaceChildren(el('div', 'loading', t('compact.loading')));
+    api('GET', `/api/sessions/${tabSession(tab)}/summaries/${item.summary_id}`).then(({ text }) => {
+      tab.summaries.set(item.summary_id, text);
+      renderMarkdown(body, text);
+    }, (e) => {
+      body.replaceChildren(el('div', 'empty-note', e.message));
+      delete box.dataset.filled;  // opened again, it tries again
+    });
+  };
+  box.addEventListener('toggle', () => { if (box.open) box.fill(); });
+  return box;
+}
+
+function renderItem(item, tab = null) {
   switch (item.k) {
     case 'user': {
       const node = el('div', 'msg user');
@@ -2085,9 +2290,8 @@ function renderItem(item) {
     }
     case 'output':
       return el('pre', 'cmd-output', item.text);
-    case 'divider': {
-      return el('div', 'divider', item.text);
-    }
+    case 'divider':
+      return item.compact ? compaction(item, tab) : el('div', 'divider', item.text);
     default:
       return el('div', 'note', item.text || '');
   }
@@ -2288,6 +2492,7 @@ const PROMPT_CODE_LINES = 60;    // code lines quoted per comment in the prompt
 // Without the diffs unless the view is shown: the other tabs only need the counts, and showing
 // the view loads them in full (showView).
 async function loadChanges(tab) {
+  if (state.byId.get(tabSession(tab))?.ghost) return;  // only its prompts are left: no changes to show
   const seq = tab.changesSeq = (tab.changesSeq || 0) + 1;
   const brief = tab.view !== 'changes';
   let data;
@@ -2682,8 +2887,8 @@ const committable = (file) => !!file.repo && ['staged', 'unstaged', 'partly', 'u
 const commitDraftKey = (tab) => `commitMessage.${tabSession(tab)}`;
 
 function pickBox(tab, file) {
-  if (!committable(file)) return el('span', 'pick-slot');
-  const box = el('input', 'pick');
+  if (!committable(file)) return el('span', 'pick-slot f-commitPush');
+  const box = el('input', 'pick f-commitPush');
   box.type = 'checkbox';
   box.title = t('commit.pick');
   box.onclick = (ev) => ev.stopPropagation();  // ticks it, without jumping to the diff
@@ -2700,7 +2905,7 @@ function pickBox(tab, file) {
 
 // Ticks the files of the repository that the search shows, or unticks them.
 function groupPick(tab, files) {
-  const box = el('input', 'pick');
+  const box = el('input', 'pick f-commitPush');
   box.type = 'checkbox';
   box.title = t('commit.pickAll');
   box.onchange = () => {
@@ -2727,7 +2932,7 @@ function syncPicks(tab) {
 // Made once per tab and moved into each redraw of the view, so a message being written stays.
 function commitBox(tab) {
   if (tab.commitBox) return tab.commitBox;
-  const box = el('div', 'commit-box');
+  const box = el('div', 'commit-box f-commitPush');
   const area = el('textarea');
   area.rows = 3;
   area.value = store.get(commitDraftKey(tab), '');
@@ -3228,28 +3433,7 @@ async function sendReview(tab) {
   renderReviewBar(tab);
   try {
     const text = reviewPrompt(tab);
-    if (!state.bySession.has(sid)) await resumeTab(tab);
-    let row = state.bySession.get(sid);
-    let unreported = 0;  // polls in a row that found the CLI quiet but without its own report
-    for (let waited = 0; row && !(row.status === 'idle' && row.reported) && waited < 60000; waited += 500) {
-      if (row.status === 'exited') break;
-      // A CLI that never reports gets the explanation after a few seconds, not a minute; one that
-      // reports late (a resumed one, a session file being rewritten) gets those seconds.
-      unreported = row.status === 'idle' && !row.reported ? unreported + 1 : 0;
-      if (unreported >= 20) break;  // 10 s
-      await sleep(500);
-      await refreshStatus();
-      row = state.bySession.get(sid);
-    }
-    if (row && row.status === 'idle' && !row.reported) {
-      // Without the CLI's own report, "idle" only means quiet output, as a permission prompt is.
-      toast(t('review.noReport'));
-      return;
-    }
-    if (!row || row.status !== 'idle') {
-      toast(t('review.notReady'));
-      return;
-    }
+    const row = await readyRow(tab, { notReady: 'review.notReady', noReport: 'review.noReport' });
     await api('POST', `/api/terminals/${row.id}/prompt`, { text });
     tab.review = [];
     saveReview(tab);
@@ -3279,8 +3463,8 @@ function changesKey(ev) {
 
 // ---- attachments --------------------------------------------------------------------------
 // A browser never tells where a dropped or picked file lives on disk. So these files are copied
-// into the session's upload folder (the CLI may read it via --add-dir) and that path is pasted,
-// just as a terminal pastes a dragged file's path. Ctrl+V needs none of this: on an empty paste
+// into the session's upload folder (one of the CLI's working directories, so Claude reads them
+// without asking) and that path is pasted, just as a terminal pastes a dragged file's path. Ctrl+V needs none of this: on an empty paste
 // the CLI reads the clipboard itself, original paths included. A dropped folder is not copied:
 // the server finds it by name and contents (see clida/locate.py), and its real path is pasted.
 
@@ -3335,7 +3519,9 @@ async function attachFiles(tab, files, folders = []) {
   }
   if (!paths.length) return;
   if (!missing) $('#toast').hidden = true;
-  tab.term.paste(paths.map(pastedPath).join(' '));  // a bracketed paste, so the CLI turns image paths into [Image #n]
+  // A second drop into the same, unsent input needs a space, or its path runs on from the first.
+  tab.term.paste((tab.attachedSinceEnter ? ' ' : '') + paths.map(pastedPath).join(' '));  // a bracketed paste, so the CLI turns image paths into [Image #n]
+  tab.attachedSinceEnter = true;
   tab.term.focus();
 }
 
@@ -3400,10 +3586,25 @@ function ensureTerminal(tab) {
   term.loadAddon(new WebLinksAddon((ev, uri) => openExternal(uri)));
   term.open(tab.termHost);
   term.attachCustomKeyEventHandler((ev) => terminalKey(tab, ev));
-  term.onData((data) => send(tab, { t: 'i', d: data }));
-  term.onResize(({ cols, rows }) => send(tab, { t: 'r', c: cols, r: rows }));
+  term.onData((data) => {
+    if (data.includes('\r')) tab.attachedSinceEnter = false;  // sent: the next drop starts a new input
+    send(tab, { t: 'i', d: data });
+  });
+  // The CLI draws its screen anew for each size it gets: while a resize runs over several
+  // frames (the sidebar sliding, a window dragged), it gets only the size that stays.
+  term.onResize(({ cols, rows }) => {
+    clearTimeout(tab.sizeTimer);
+    tab.sizeTimer = setTimeout(() => send(tab, { t: 'r', c: cols, r: rows }), SIZE_SETTLE_MS);
+  });
   tab.term = term;
   tab.fit = fit;
+  // Fitted to its own box, not the window's: a bar above it (the working state opened, a note, the
+  // branch and ticket bar arriving) takes rows from it while the window stays as it is.
+  tab.termResize = new ResizeObserver(() => {
+    cancelAnimationFrame(tab.fitFrame);
+    tab.fitFrame = requestAnimationFrame(() => fitTab(tab));
+  });
+  tab.termResize.observe(tab.termHost);
   connect(tab);
 }
 
@@ -3483,6 +3684,9 @@ function disposeTerminal(tab) {
     tab.term.dispose();
     tab.term = null;
     tab.fit = null;
+    tab.termResize?.disconnect();
+    tab.termResize = null;
+    clearTimeout(tab.sizeTimer);
   }
   tab.overlay.hidden = true;
 }
@@ -3497,6 +3701,7 @@ function send(tab, msg) {
 // change makes it draw everything again, and the size it has already sends it no signal: so one
 // row less, then the real size. Sent after the replay, and the CLI's new drawing comes after it.
 const REDRAW_NUDGE_MS = 120;  // apart, so the CLI sees two sizes and not only the last one
+const SIZE_SETTLE_MS = 100;  // a new size of the terminal goes to the CLI once it held this long
 
 function redrawCli(tab) {
   const { cols, rows } = tab.term;
@@ -3869,7 +4074,7 @@ function chosenBranch(choice, error) {
 
 function loadNewBranches() {
   const choice = branchChoice('new');
-  choice.box.hidden = !$('#new-worktree').checked;
+  choice.box.hidden = !$('#new-worktree').checked || !feature('worktrees');
   if (!choice.box.hidden) loadBranches(choice, $('#new-cwd').value.trim());
 }
 
@@ -3878,7 +4083,7 @@ async function submitNewChat(ev) {
   const cwd = $('#new-cwd').value.trim();
   const title = $('#new-title').value.trim();
   const folder = $('#new-folder').value || null;
-  const worktree = $('#new-worktree').checked;
+  const worktree = $('#new-worktree').checked && feature('worktrees');  // ticked before they were switched off
   const choice = branchChoice('new');
   const chosen = worktree ? chosenBranch(choice, $('#new-error')) : {};
   if (!chosen) return;
@@ -3889,7 +4094,7 @@ async function submitNewChat(ev) {
     const started = await api('POST', '/api/terminals', { cwd, title, folder, worktree, ...chosen });
     // The folder asked for, not the worktree's: the next chat starts from the repository again.
     store.set('lastCwd', worktree ? cwd : started.cwd);
-    store.set('newWorktree', worktree);
+    if (feature('worktrees')) store.set('newWorktree', worktree);  // kept for when they are on again
     if (worktree) store.set('newWorktreeMode', choice.existing.checked ? 'existing' : 'new');
     if (worktree && !started.worktree) toast(t('worktree.notMade'));  // a server older than this page
     $('#new-dialog').close();
@@ -3909,6 +4114,14 @@ async function submitNewChat(ev) {
 // and its allowed values in SCHEMA in clida/settings.py, which checks everything it stores.
 // value() is what this window uses right now, apply() switches it.
 
+// Compaction: the window the CLIs CLIDA starts compact at on their own, and what a summary is to
+// keep (null: CLIDA's own instructions, state.settingsDefaults has them; "": none). The server
+// applies them.
+let autoCompact = 'auto';
+let compactInstructions = null;
+const AUTO_COMPACT = ['auto', '100000', '150000', '200000', '300000', '500000', '1000000'];
+const defaultInstructions = () => state.settingsDefaults?.compactInstructions || '';
+
 const SETTINGS = [
   {
     section: 'settings.general',
@@ -3918,6 +4131,22 @@ const SETTINGS = [
       { key: 'notifications', label: 'settings.notifications', hint: 'settings.notificationsHint', note: notifyNote,
         choices: () => ['all', 'waiting', 'off'].map((level) => [level, t(`notify.${level}`)]),
         value: () => notifyLevel, apply: applyNotifications },
+    ],
+  },
+  {
+    section: 'settings.compaction',
+    items: [
+      { key: 'autoCompact', label: 'settings.autoCompact', hint: 'settings.autoCompactHint',
+        hintNodes: () => ({ cmd: el('code', '', '/autocompact') }),
+        choices: () => AUTO_COMPACT.map((value) => [value, value === 'auto' ? t('autoCompact.auto')
+          : t('autoCompact.tokens', { n: count(Number(value)) })]),
+        value: () => autoCompact, apply: (value) => { autoCompact = value; } },
+      { key: 'compactInstructions', kind: 'text', max: 4000, label: 'settings.compactInstructions',
+        hint: 'settings.compactInstructionsHint',
+        value: () => compactInstructions ?? defaultInstructions(),
+        // The default text stays unset, so it follows the language; an emptied field means none.
+        stored: (text) => (text.trim() === defaultInstructions().trim() ? null : text.trim()),
+        apply: (value) => { compactInstructions = value; } },
     ],
   },
   {
@@ -3932,6 +4161,69 @@ const SETTINGS = [
     ],
   },
 ];
+
+// Features, switched on and off in the settings' features tab. Which there are, their defaults,
+// groups, what each requires and which are experimental is the server's table (FEATURES in
+// clida/settings.py, sent with GET /api/settings); the server also refuses a feature's routes while
+// it is off. Off puts the name into data-off on <html> (the server puts it there as it sends the
+// page, see paintFeatures), and app.css hides the elements of class f-<name>; what would load data
+// on its own asks feature() first.
+let featureTable = [];  // as the server sent it
+const features = {};  // name -> 'on' | 'off', as stored
+const lastOff = new Set((document.documentElement.dataset.off || '').split(' ').filter(Boolean));
+// Works: switched on, and so is what it requires. Until the settings are loaded: as the page came.
+function feature(name) {
+  if (!(name in features)) return !lastOff.has(name);
+  const requires = featureTable.find((f) => f.key === name)?.requires;
+  return features[name] === 'on' && (!requires || feature(requires));
+}
+
+// The same items as long as the table is the same: they carry a save on its way (pending, latest).
+let featureGroupsOf = { table: null, groups: [] };
+function featureGroups() {
+  if (featureGroupsOf.table === featureTable) return featureGroupsOf.groups;
+  const groups = [];
+  for (const f of featureTable) {
+    let group = groups.find((g) => g.id === f.group);
+    if (!group) groups.push(group = { id: f.group, section: `feat.${f.group}`, items: [] });
+    group.items.push({
+      key: f.key, label: `feat.${f.key}`, hint: `feat.${f.key}Hint`, experimental: f.experimental,
+      // A feature that does nothing without another says so while that one is off; it can still be set.
+      note: f.requires ? () => (feature(f.requires) ? null : t('feat.needs', { name: t(`feat.${f.requires}`) })) : null,
+      // Without the archive a chat the CLI cleans up is gone for good: asked first.
+      confirm: f.key === 'keepChats' ? (value) => value === 'off' && {
+        title: t('feat.keepChatsOffTitle'), text: t('feat.keepChatsOffText'), yes: t('feat.switchOff'), danger: true } : null,
+      choices: () => [['on', t('feat.on')], ['off', t('feat.off')]],
+      value: () => features[f.key], apply: (value) => applyFeature(f.key, value),
+    });
+  }
+  featureGroupsOf = { table: featureTable, groups };
+  return groups;
+}
+
+const settingItems = () => [...SETTINGS, ...featureGroups()].flatMap((group) => group.items);
+
+// data-off on <html>: the features that do not work now, also those of a switched-off one they
+// require. The server puts it on the page as it sends it; without the table (not loaded yet) it
+// stays as it came.
+function paintFeatures() {
+  if (!featureTable.length) return;
+  document.documentElement.dataset.off = featureTable.map((f) => f.key).filter((name) => !feature(name)).join(' ');
+}
+
+function applyFeature(key, value) {
+  const was = features[key];
+  features[key] = value;
+  paintFeatures();
+  if (was === undefined || was === value) return;  // the first load: nothing is drawn from it yet
+  // What is drawn from data loaded only while on: the chats' bars, the start page, the hint to keep chats.
+  for (const tab of state.tabs) renderContextBar(tab);
+  if (key === 'startPage' && feature('startPage') && homeShown()) loadJournal();
+  if (key === 'keepChats') {
+    if (value === 'on') checkRetention();
+    else $('#retention').hidden = true;
+  }
+}
 
 // Why notifications cannot show, if they cannot: the setting alone does not make them appear.
 function notifyNote() {
@@ -3987,18 +4279,78 @@ function terminalTheme() {
   return theme;
 }
 
-// Take over what the server has stored. Until it answers, the window uses what it remembers.
+// Take over what the server has stored. Until it answers, the window uses what it remembers. Loaded
+// again when the status brings another revision of them: another window changed them, or this
+// load failed (see applyStatus).
 async function loadSettings() {
-  let stored;
+  state.settingsTried = Date.now();
+  let data;
   try {
-    ({ settings: stored } = await api('GET', '/api/settings'));
+    data = await api('GET', '/api/settings');
   } catch {
-    return;  // a server from before the settings: the window keeps what it remembers
+    return;  // the status tries again (a server from before the settings: the window keeps what it remembers)
   }
-  state.serverSettings = stored;
-  for (const item of SETTINGS.flatMap((group) => group.items)) {
-    if (stored[item.key] !== undefined && stored[item.key] !== item.value()) item.apply(stored[item.key]);
+  takeSettings(data);
+}
+
+// render false: the caller draws the dialog itself (a save, see storeSetting).
+function takeSettings({ settings, defaults, features: table, revision, notices }, { render = true } = {}) {
+  if (defaults) state.settingsDefaults = defaults;
+  if (table && JSON.stringify(table) !== JSON.stringify(featureTable)) featureTable = table;
+  // Only with the switches known: an answer without them must not stop the status from loading them.
+  if (revision != null && featureTable.length) state.settingsRevision = revision;
+  state.serverSettings = { ...state.serverSettings, ...settings };
+  for (const item of settingItems()) {
+    if (item.pending) continue;  // its own save is on the way and brings it
+    if (settings[item.key] !== undefined && settings[item.key] !== item.value()) item.apply(settings[item.key]);
   }
+  paintFeatures();
+  showNotices(notices || []);
+  if (render && $('#settings-dialog').open && !document.activeElement?.matches('.settings-area')) renderSettings();
+}
+
+// Notes the server has for the user once: GitLab off by default now, for who is signed in with glab
+// and never chose (see Desk.get_settings). Gone once answered, or once the feature was chosen.
+function showNotices(notices) {
+  const box = $('#feature-notice');
+  const show = notices.includes('gitlabOff') && !store.get('noticeGitlabOff', false) && !feature('gitlab');
+  box.hidden = !show;
+  if (!show || box.childElementCount) return;
+  const enable = el('button', 'btn primary', t('notice.enable'));
+  enable.onclick = async () => {
+    try {
+      takeSettings(await api('PUT', '/api/settings', { gitlab: 'on' }));
+      box.hidden = true;
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  const ok = el('button', 'btn', t('notice.ok'));
+  ok.onclick = () => {
+    store.set('noticeGitlabOff', true);
+    box.hidden = true;
+  };
+  box.replaceChildren(el('p', '', t('notice.gitlabOff')), enable, ok);
+}
+
+async function reloadSettings() {
+  if (state.loadingSettings) return;
+  state.loadingSettings = true;
+  try {
+    await loadSettings();
+  } finally {
+    state.loadingSettings = false;
+  }
+}
+
+// The server makes the default texts in the language set; after a switch they are the other's.
+async function refreshSettingDefaults() {
+  try {
+    ({ defaults: state.settingsDefaults } = await api('GET', '/api/settings'));
+  } catch {
+    return;
+  }
+  if ($('#settings-dialog').open && !document.activeElement?.matches('.settings-area')) renderSettings();
 }
 
 function openSettings() {
@@ -4009,14 +4361,25 @@ function openSettings() {
   if (store.get('settingsTab', 'general') === 'general') $('#settings-body select')?.focus();
 }
 
-function renderSettings(focusKey = null) {
-  $('#settings-body').replaceChildren(...SETTINGS.map((group) => {
+// Drawn anew with the focus where it was: a save of one setting must not take it from the next.
+function renderSettings() {
+  const focused = document.activeElement?.id;
+  renderSettingGroups($('#settings-body'), SETTINGS);
+  renderSettingGroups($('#features-body'), featureGroups());
+  // The server did not send them (yet): said so, instead of an empty tab; the status tries again.
+  if (!featureTable.length) $('#features-body').replaceChildren(el('p', 'settings-hint', t('feat.unavailable')));
+  if (focused?.startsWith('setting-')) $(`#${CSS.escape(focused)}`)?.focus();
+}
+
+function renderSettingGroups(body, groups) {
+  body.replaceChildren(...groups.map((group) => {
     const section = el('section', 'settings-section');
     section.append(el('h3', '', t(group.section)));
     for (const item of group.items) {
       const text = el('div', 'settings-text');
       const label = el('label', '', t(item.label));
       label.htmlFor = `setting-${item.key}`;
+      if (item.experimental) label.append(' ', el('span', 'settings-badge', t('feat.experimental')));
       text.append(label);
       if (item.hint) {
         const hint = el('p', 'settings-hint');
@@ -4025,6 +4388,10 @@ function renderSettings(focusKey = null) {
       }
       const note = item.note?.();
       if (note) text.append(el('p', 'settings-hint settings-warn', note));
+      if (item.kind === 'text') {
+        section.append(textSetting(item, text));
+        continue;
+      }
       const select = el('select');
       select.id = `setting-${item.key}`;
       for (const [value, name] of item.choices()) {
@@ -4032,15 +4399,40 @@ function renderSettings(focusKey = null) {
         option.value = value;
         select.append(option);
       }
-      select.value = item.value();
-      select.onchange = () => saveSetting(item, select);
+      select.value = item.pending ? item.latest : item.value();  // a choice on its way stays shown
+      select.onchange = async () => {
+        const question = item.confirm?.(select.value);
+        if (question && !(await ask(question))) {
+          select.value = item.pending ? item.latest : item.value();
+          return;
+        }
+        saveSetting(item, select);
+      };
       const row = el('div', 'settings-row');
       row.append(text, select);
       section.append(row);
     }
     return section;
   }));
-  if (focusKey) $(`#setting-${focusKey}`)?.focus();
+}
+
+// A setting of free text: the field under its label, saved when it loses the focus; "Standard"
+// puts the default back (unset on the server).
+function textSetting(item, text) {
+  const area = el('textarea', 'settings-area');
+  area.id = `setting-${item.key}`;
+  area.maxLength = item.max;
+  area.rows = 7;
+  area.value = item.value();
+  area.onkeydown = (ev) => ev.stopPropagation();  // text, not shortcuts
+  area.onchange = () => saveSetting(item, { value: item.stored(area.value) });
+  const reset = el('button', 'btn', t('settings.reset'));
+  reset.onclick = () => saveSetting(item, { value: null });
+  const head = el('div', 'settings-row-head');
+  head.append(text, reset);
+  const row = el('div', 'settings-row settings-row-text');
+  row.append(head, area);
+  return row;
 }
 
 // One save at a time, in order: arrow keys in a select fire a change per step, and answers that
@@ -4049,16 +4441,18 @@ let settingsSaving = Promise.resolve();
 function saveSetting(item, select) {
   const value = select.value;
   item.latest = value;
-  settingsSaving = settingsSaving.then(() => storeSetting(item, value));
+  item.pending = (item.pending || 0) + 1;
+  settingsSaving = settingsSaving.then(() => storeSetting(item, value)).finally(() => { item.pending -= 1; });
   return settingsSaving;
 }
 
 async function storeSetting(item, value) {
+  let answer;
   try {
-    await api('PUT', '/api/settings', { [item.key]: value });
+    answer = await api('PUT', '/api/settings', { [item.key]: value });
   } catch (e) {
     const select = $(`#setting-${item.key}`);
-    if (select && item.latest === value) select.value = item.value();
+    if (select && item.latest === value) select.value = item.value() ?? '';
     // A setting the server did not list is one it does not know yet: it runs older code.
     const known = !state.serverSettings || item.key in state.serverSettings;
     $('#settings-error').textContent = known ? e.message : t('restartNeeded');
@@ -4066,7 +4460,17 @@ async function storeSetting(item, value) {
   }
   $('#settings-error').textContent = '';
   item.apply(value);
-  if (item.latest === value) renderSettings(item.key);  // its texts may have changed (language)
+  if (answer?.settings) takeSettings(answer, { render: false });  // the server's own view, the other settings too
+  if (item.latest !== value) return;
+  if (item.kind === 'text') {
+    // Not drawn anew: that would take the focus from where the click that saved it went.
+    const area = $(`#setting-${item.key}`);
+    if (area && document.activeElement !== area) area.value = item.value();
+    return;
+  }
+  // Texts may have changed (language), and notes of features that need this one; not over text
+  // being written in the instructions' field, which saves when it is left.
+  if (!document.activeElement?.matches('.settings-area')) renderSettings();
 }
 
 // Switch the interface language. Texts the server makes (titles like "New chat", errors, dividers
@@ -4075,13 +4479,16 @@ function applyLanguage(lang) {
   setLanguage(lang);
   store.set('language', language());
   translatePage();
+  refreshSettingDefaults();
   for (const tab of state.tabs) {
     labelView(tab);
     if (!tab.sessionNote.querySelector('.note-editor')) renderSessionNote(tab);
+    renderMemory(tab);
     if (tab.loaded) loadHistory(tab, { quiet: true });
   }
   if (!state.renaming) renderSidebar();
   paint();
+  if (homeShown()) renderHome();
   refreshSessions();
 }
 
@@ -4437,7 +4844,9 @@ function renderConnectors() {
   const refresh = el('button', 'btn', t('conn.refresh'));
   refresh.type = 'button';
   refresh.onclick = openConnectorsTab;
-  head.append(el('p', 'settings-hint', t('conn.hint')), refresh);
+  const hint = el('div', 'settings-text');
+  hint.append(el('p', 'settings-hint', t('conn.hint')), el('p', 'settings-hint settings-warn conn-off-hint', t('conn.offHint')));
+  head.append(hint, refresh);
   body.replaceChildren(head, ...CONNECTOR_KINDS.map(connSection));
   if (focused) $(`#${CSS.escape(focused)}`)?.focus();
 }
@@ -4463,7 +4872,7 @@ function connSection(kind) {
     if (!data.accounts.length) {
       const row = connRow('github', '', t('conn.noGithubAccount'));
       row.actions.append(connButton(t('conn.signIn'), () => connAction('github', 'renew', '', {},
-        { wait: 'conn.waitGithub', done: () => t('conn.githubSignedIn') })));
+        { wait: 'conn.waitGithub', done: () => t('conn.githubSignedIn') }), 'f-connectors'));
       section.append(row.node);
     }
     const link = el('a', '', t('conn.githubApps'));
@@ -4552,7 +4961,7 @@ function gitlabRow(account) {
       connButton(t('conn.renew'), () => connAction('gitlab', 'renew', host, { host }, {
         confirm: { title: t('conn.renewTitle'), text: textWith('conn.renewText', { token: strong(tokenName), host: strong(host) }), yes: t('conn.renew') },
         done: (r) => t('conn.renewed', { date: fullDate(r.expires_at) }),
-      })),
+      }), 'f-connectors'),
       connButton(t('conn.revoke'), () => connAction('gitlab', 'revoke', host, { host }, {
         confirm: { title: t('conn.revokeTitle'), text: textWith('conn.revokeText', { token: strong(tokenName), host: strong(host) }), yes: t('conn.revoke'), danger: true },
         done: (r) => t(r.was_valid ? 'conn.revoked' : 'conn.removed'),
@@ -4572,7 +4981,7 @@ function gitlabRow(account) {
       state.conn.signin.add(host);
       renderConnectors();
       $(`#${CSS.escape(`conn-token-${host}`)}`)?.focus();
-    }, 'primary'));
+    }, 'primary f-connectors'));
   }
   return row.node;
 }
@@ -4603,7 +5012,7 @@ function gitlabSignin(account) {
   }, 'primary');
   input.onkeydown = (ev) => { if (ev.key === 'Enter') save.click(); };
   form.append(create, input, save);
-  const box = el('div');
+  const box = el('div', 'f-connectors');
   box.append(form, el('p', 'settings-hint', t('conn.newTokenHint')));
   return box;
 }
@@ -4617,7 +5026,7 @@ function githubRow(account) {
   if (account.error) row.what.append(connMeta([account.invalid ? t('conn.invalid') : account.error], 'bad'));
   row.actions.append(
     connButton(t('conn.signInAgain'), () => connAction('github', 'renew', user, { user },
-      { wait: 'conn.waitGithub', done: () => t('conn.githubSignedIn') })),
+      { wait: 'conn.waitGithub', done: () => t('conn.githubSignedIn') }), 'f-connectors'),
     connButton(t('conn.signOut'), () => connAction('github', 'revoke', user, { user }, {
       confirm: { title: t('conn.githubSignOutTitle'), text: textWith('conn.githubSignOutText', { user: el('strong', '', user) }), yes: t('conn.signOut'), danger: true },
       done: () => t('conn.githubSignedOut'),
@@ -4641,7 +5050,7 @@ function mcpRow(server, manageUrl) {
   row.actions.append(connButton(signin, () => connAction('mcp', 'renew', name, { name }, {
     wait: 'conn.waitBrowser',
     done: (r) => t(r.claudeai ? 'conn.claudeaiOpened' : 'conn.mcpSignedIn', { name: label }),
-  }), connected ? '' : 'primary'));
+  }), connected ? 'f-connectors' : 'primary f-connectors'));
   if (kind === 'claudeai') {
     if (connected) row.actions.append(connButton(t('conn.disconnect'), () => openExternal(manageUrl)));
   } else {
@@ -4694,15 +5103,1464 @@ function showSettingsTab(name) {
     button.classList.toggle('on', on);
     button.setAttribute('aria-selected', String(on));
   }
-  $('#settings-dialog').classList.toggle('wide', name !== 'general');
+  $('#settings-dialog').classList.toggle('wide', !['general', 'features'].includes(name));
   $('#settings-body').hidden = name !== 'general';
+  $('#features-body').hidden = name !== 'features';
   $('#settings-actions').hidden = name === 'keys';
   $('#keys-body').hidden = name !== 'keys';
   $('#keys-actions').hidden = name !== 'keys';
   $('#connectors-body').hidden = name !== 'connectors';
+  $('#settings-actions').hidden = name === 'keys';
   $('#settings-error').textContent = '';
   if (name === 'keys') openKeysTab();
   if (name === 'connectors') openConnectorsTab();
+}
+
+// ---- sending into a chat ------------------------------------------------------------------
+// Answer forms, code block buttons and the merge requests page type prompts into a chat's own
+// session: the running terminal, or the chat resumed first (claude --resume), once its CLI says
+// it is ready. submit false only types the text in, for the user to finish and send.
+
+// texts: what to say when the CLI is not ready or does not report (the review's mention its comments).
+async function readyRow(tab, texts = { notReady: 'send.notReady', noReport: 'send.noReport' }) {
+  const sid = tabSession(tab);
+  if (state.external.has(sid) && !state.bySession.has(sid)) throw new Error(t('review.external'));
+  if (!state.bySession.has(sid)) await resumeTab(tab);
+  let row = state.bySession.get(sid);
+  let unreported = 0;  // polls in a row that found the CLI quiet but without its own report
+  for (let waited = 0; row && !(row.status === 'idle' && row.reported) && waited < 60000; waited += 500) {
+    if (row.status === 'exited') break;
+    // A CLI that never reports gets the explanation after a few seconds, not a minute; one that
+    // reports late (a resumed one, a session file being rewritten) gets those seconds.
+    unreported = row.status === 'idle' && !row.reported ? unreported + 1 : 0;
+    if (unreported >= 20) break;  // 10 s
+    await sleep(500);
+    await refreshStatus();
+    row = state.bySession.get(sid);
+  }
+  // Without the CLI's own report, "idle" only means quiet output, as a permission prompt is.
+  if (row && row.status === 'idle' && !row.reported) throw new Error(t(texts.noReport));
+  if (!row || row.status !== 'idle') throw new Error(t(texts.notReady));
+  return row;
+}
+
+// One send at a time per chat: a second click while the first waits for the CLI would type the
+// prompt in twice (both see the CLI idle, which reports "busy" only a moment after it gets the text).
+// button: the one clicked, disabled meanwhile.
+async function sendToChat(tab, text, { submit = true, show = !submit, button = null } = {}) {
+  if (state.byId.get(tabSession(tab))?.ghost) {
+    toast(t('ghost.noResume'));
+    return false;
+  }
+  if (tab.sending) return false;
+  tab.sending = true;
+  if (button) button.disabled = true;
+  const view = tab.view;  // resuming shows the terminal; a prompt sent in the background keeps the view
+  const back = () => { if (!show && tab.view !== view && state.tabs.includes(tab)) setView(tab, view); };
+  try {
+    const row = await readyRow(tab);
+    await api('POST', `/api/terminals/${row.id}/prompt`, { text, submit });
+  } catch (e) {
+    back();
+    toast(e.message);
+    return false;
+  } finally {
+    tab.sending = false;
+    if (button) button.disabled = false;
+  }
+  if (show) setView(tab, 'terminal');
+  else {
+    back();
+    toast(t('sent'));
+  }
+  return true;
+}
+
+// ---- the context bar: where the chat stands, what it is about ------------------------------
+// Under the header of every chat: its folder's repository, branch and uncommitted files (the
+// CLI's own report of where it works, so also after EnterWorktree), the tickets, merge requests
+// and Sentry issues it names (from its transcript, see transcripts.refs_of), with each merge
+// request's state on GitLab.
+
+const CHIP_TICKETS = 3;
+const CHIP_MRS = 2;
+const CHIP_SENTRY = 1;
+const MR_TTL = 60000;
+
+async function loadWhere(tab) {
+  const sid = tabSession(tab);
+  if (state.byId.get(sid)?.ghost) {
+    tab.where = null;
+    return;
+  }
+  try {
+    const where = await api('GET', `/api/sessions/${sid}/where`);
+    if (tabSession(tab) !== sid) return;
+    tab.where = where;
+  } catch {
+    tab.where = null;  // a server from before the bar, or the chat is gone: no bar
+  }
+  renderContextBar(tab);
+}
+
+function mrState(url) {
+  state.mrStates ||= new Map();
+  const known = state.mrStates.get(url);
+  if (known && (known.loading || Date.now() - known.at < MR_TTL)) return known.data;
+  state.mrStates.set(url, { ...known, loading: true });
+  api('GET', `/api/mr?url=${encodeURIComponent(url)}`)
+    .then((data) => state.mrStates.set(url, { data, at: Date.now() }))
+    .catch((e) => state.mrStates.set(url, { data: { error: e.message }, at: Date.now() }))
+    .finally(() => { for (const tab of state.tabs) renderContextBar(tab); });
+  return known?.data || null;
+}
+
+const mrIid = (url) => url.match(/merge_requests\/(\d+)/)?.[1] || '?';
+
+// What a merge request's chip says about it: open, approved, merged; pipeline; conflicts; behind.
+function mrFacts(mr) {
+  if (!mr) return { cls: 'is-loading', marks: '', title: t('ctx.mrLoading') };
+  if (mr.error) return { cls: 'is-error', marks: '!', title: mr.error };
+  if (mr.foreign) return { cls: '', marks: '', title: mr.url };
+  const marks = [];
+  const lines = [mr.title, t(`mr.state.${mr.state}`) + (mr.draft ? ` · ${t('mr.draft')}` : '')];
+  if (mr.state === 'merged') marks.push('✓✓');
+  else if (mr.approved) marks.push('✓');
+  if (mr.approved_by?.length) lines.push(t('mr.approvedBy', { names: mr.approved_by.join(', ') }));
+  if (mr.pipeline) {
+    marks.push(mr.pipeline === 'success' ? '●' : mr.pipeline === 'failed' ? '✗' : '◌');
+    lines.push(t('mr.pipeline', { status: mr.pipeline }));
+  }
+  if (mr.conflicts) {
+    marks.push('⚠');
+    lines.push(t('mr.conflicts'));
+  }
+  if (mr.behind) {
+    marks.push(`↓${mr.behind}`);
+    lines.push(t('mr.behind', { n: mr.behind, target: mr.target }));
+  }
+  if (mr.threads_resolved === false) lines.push(t('mr.threadsOpen'));
+  const cls = mr.state === 'merged' ? 'is-merged' : mr.state === 'closed' ? 'is-closed'
+    : mr.conflicts || mr.pipeline === 'failed' ? 'is-bad' : mr.approved ? 'is-good' : 'is-open';
+  return { cls, marks: marks.join(' '), title: lines.filter(Boolean).join('\n') };
+}
+
+function refChip(label, url, { cls = '', marks = '', title = '' } = {}) {
+  const chip = el('button', `ref-chip ${cls}`);
+  chip.type = 'button';
+  chip.append(el('span', '', label));
+  if (marks) chip.append(el('span', 'ref-marks', marks));
+  chip.title = title || url;
+  chip.onclick = () => openExternal(url);
+  return chip;
+}
+
+function ticketChip(tab, ticket, url) {
+  const chip = refChip(ticket, url, { cls: 'is-ticket' });
+  chip.oncontextmenu = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();  // the page's own handler would close the menu again
+    showMenu(ev, chip, [
+      { icon: 'pencil', label: t('ctx.useAsTitle'), action: () => change('PUT', `/api/sessions/${tabSession(tab)}/title`, { title: ticket }).catch((e) => toast(e.message)) },
+      { icon: 'copy', label: t('ctx.copyKey'), action: () => writeClipboard(ticket) },
+    ]);
+  };
+  return chip;
+}
+
+function renderContextBar(tab) {
+  const sid = tabSession(tab);
+  const session = state.byId.get(sid);
+  // Chips switched off: none. Without GitLab, a merge request's chip is a plain link: nobody asks glab.
+  const refs = (feature('refChips') && session?.refs) || { tickets: [], mrs: [], sentry: [] };
+  const where = tab.where;
+  const mrs = refs.mrs.slice(0, CHIP_MRS).map((url) => [url, feature('gitlab') ? mrState(url) : { foreign: true, url }]);
+  const ownWorktree = !!tab.changesCounts?.worktree;  // the worktree bar says where it stands
+  const signature = JSON.stringify([language(), refs, where, mrs, ownWorktree, session?.ghost, session?.kept]);
+  if (signature === tab.ctxSignature) return;
+  tab.ctxSignature = signature;
+  const bar = tab.ctxBar;
+  const parts = [];
+  if (session?.ghost) parts.push(el('span', 'ctx-tag ghost', t('ghost.tag')));
+  else if (session?.kept) {
+    const tag = el('span', 'ctx-tag', t('kept.tag'));
+    tag.title = t('kept.hint');
+    parts.push(tag);
+  }
+  if (where?.repo && !ownWorktree) {
+    const box = el('span', 'ctx-where');
+    box.append(icon('branch'));
+    const branch = where.branch || t('ctx.detached', { sha: where.sha || '?' });
+    box.append(el('strong', '', branch));
+    const facts = [where.linked ? t('ctx.worktree', { name: where.top.split('/').pop() }) : where.repo];
+    if (where.ahead) facts.push(`↑${where.ahead}`);
+    if (where.behind) facts.push(`↓${where.behind}`);
+    if (where.dirty) facts.push(t('ctx.dirty', { n: where.dirty }));
+    if (where.branch && !where.upstream) facts.push(t('ctx.noUpstream'));
+    box.append(el('span', 'ctx-facts', facts.join(' · ')));
+    box.title = [where.top, where.upstream && t('ctx.upstream', { upstream: where.upstream })].filter(Boolean).join('\n');
+    parts.push(box);
+  }
+  const chips = el('span', 'ctx-chips');
+  for (const [ticket, url] of refs.tickets.slice(0, CHIP_TICKETS)) chips.append(ticketChip(tab, ticket, url));
+  for (const [url, mr] of mrs) chips.append(refChip(`!${mrIid(url)}`, url, mrFacts(mr)));
+  for (const url of refs.sentry.slice(0, CHIP_SENTRY)) chips.append(refChip(`Sentry ${url.match(/issues\/(\d+)/)?.[1] || ''}`, url, { cls: 'is-sentry' }));
+  const rest = [...refs.tickets.slice(CHIP_TICKETS).map(([key, url]) => [key, url]),
+    ...refs.mrs.slice(CHIP_MRS).map((url) => [`!${mrIid(url)}`, url]),
+    ...refs.sentry.slice(CHIP_SENTRY).map((url) => [`Sentry ${url.match(/issues\/(\d+)/)?.[1] || ''}`, url])];
+  if (rest.length) {
+    const more = el('button', 'ref-chip is-more', t('ctx.more', { n: rest.length }));
+    more.type = 'button';
+    more.onclick = (ev) => showMenu(ev, more, rest.slice(0, 30).map(([label, url]) => ({ icon: 'file', label, action: () => openExternal(url) })));
+    chips.append(more);
+  }
+  if (chips.childElementCount) parts.push(chips);
+  bar.replaceChildren(...parts);
+  bar.hidden = !parts.length;
+}
+
+// ---- answering Claude's questions -----------------------------------------------------------
+// Claude's last answer often ends in choices (a) … b) …, per question K7, D15 or 1.), open
+// questions, or review findings to post or apply. Under it, a form turns clicks into one prompt:
+// "K7: a / K8: b – but keep the job".
+
+const OPTION_LINE = /^\s*(?:[-*+]\s+)?\**\(?([a-h])\)\**[:.]?\s+(.+)$/;
+const HEAD_LINE = /^\s*(?:#{1,6}\s+(.+)|\*\*(.+?)\*\*.*|(\d{1,3})[.)]\s+(.+))$/;
+const LABEL_ID = /^(?:\*\*)?([A-Z]{1,3}\d{1,3}|\d{1,3})\b/;
+const INLINE_OPTION = /(?<![\w(])\(?([a-h])\)/g;
+const INLINE_ID = /\b([A-Z]{1,3}\d{1,3})\b/;
+const QUESTION_LINE = /^\s*(?:\*\*)?(\d{1,3}|[A-Z]{1,3}\d{1,3})[.):]?(?:\*\*)?\s+(.+\?)\s*(?:\*\*)?$/;
+const FINDING_SECTION = /^#{1,4}\s*(?:\d+[.)]?\s*)?(blocking|required|suggestions?|vorschläge|nits?|findings?)\b/i;
+const LOCATION_LINE = /^\s*(?:(?:\d+[.)]|[-*])\s+)?(?:\*\*)?`([^`\s]+:\d+(?:[-–]\d+)?)`(?:\*\*)?\s*[:—–-]?\s*(.*)$/;
+const DECISION_LINES = 40;  // choices and questions come at the end of an answer; earlier "a)" are lists
+
+const stripCode = (text) => text.replace(/```[\s\S]*?```/g, '');
+const tail = (text) => stripCode(text).split('\n').filter((line) => line.trim()).slice(-DECISION_LINES);
+const plain = (text) => text.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+
+function parseChoices(text) {
+  const groups = [];
+  let header = null;
+  let group = null;
+  for (const line of tail(text)) {
+    const option = line.match(OPTION_LINE);
+    if (option && !line.trim().startsWith('|')) {
+      if (!group || group.header !== header) {
+        group = { header, options: [] };
+        groups.push(group);
+      }
+      if (!group.options.some((o) => o.key === option[1])) group.options.push({ key: option[1], text: plain(option[2]).slice(0, 140) });
+      continue;
+    }
+    const head = line.match(HEAD_LINE);
+    if (head) header = plain(head[1] || head[2] || `${head[3]}. ${head[4]}`);
+  }
+  const listed = groups.filter((g) => g.options.length >= 2).map((g) => {
+    const id = g.header?.match(LABEL_ID)?.[1];
+    return { ...g, label: id || '', title: g.header || '' };
+  });
+  // The usual end of an answer: "How do you decide G4: a), b) or c)?" – the choices in the question.
+  const asked = [];
+  for (const line of tail(text)) {
+    const clean = plain(line);
+    if (!clean.endsWith('?')) continue;
+    const keys = [...new Set([...clean.matchAll(INLINE_OPTION)].map((m) => m[1]))];
+    if (keys.length < 2) continue;
+    asked.push({ header: clean, label: clean.match(INLINE_ID)?.[1] || '', title: clean.slice(0, 120),
+      options: keys.map((key) => ({ key, text: clean })) });
+  }
+  const covered = (g) => asked.some((a) => g.options.every((o) => a.options.some((k) => k.key === o.key)));
+  return [...listed.filter((g) => !covered(g)), ...asked];
+}
+
+function parseQuestions(text, choices) {
+  const labelled = new Set(choices.map((g) => g.label).filter(Boolean));
+  const out = [];
+  for (const line of tail(text)) {
+    const m = line.match(QUESTION_LINE);
+    if (m && !labelled.has(m[1]) && !OPTION_LINE.test(line)) out.push({ label: m[1], text: plain(m[2]).slice(0, 200) });
+  }
+  return out.slice(0, 20);
+}
+
+function parseFindings(text) {
+  const findings = [];
+  let section = null;
+  for (const line of stripCode(text).split('\n')) {
+    if (/^#{1,4}\s/.test(line)) {
+      section = line.match(FINDING_SECTION)?.[1] || null;
+      continue;
+    }
+    if (!section) continue;
+    const at = line.match(LOCATION_LINE);
+    if (at) findings.push({ severity: section, where: at[1], text: plain(at[2] || '').slice(0, 160) });
+    else if (findings.length && findings.at(-1).severity === section && !findings.at(-1).text && line.trim()) {
+      findings.at(-1).text = plain(line).slice(0, 160);
+    }
+  }
+  return findings;
+}
+
+// Yes or no to the question the answer ends with.
+function endsInQuestion(text) {
+  const last = stripCode(text).trim().split('\n').filter((line) => line.trim()).at(-1) || '';
+  return /\?\**\s*$/.test(last);
+}
+
+function answerForm(tab, item) {
+  const text = item.text || '';
+  const findings = parseFindings(text);
+  const choices = findings.length ? [] : parseChoices(text);
+  const questions = findings.length ? [] : parseQuestions(text, choices);
+  const yesNo = endsInQuestion(text);
+  if (!findings.length && !choices.length && !questions.length && !yesNo) return null;
+  tab.answerDraft = tab.answerDraft?.uid === item.uid ? tab.answerDraft : { uid: item.uid, picked: {}, notes: {}, findings: null };
+  const draft = tab.answerDraft;
+  const form = el('div', 'answer-form f-answerHelpers');
+  if (findings.length) {
+    draft.findings ||= findings.map(() => true);
+    form.append(el('div', 'answer-title', t('pick.title', { n: findings.length })));
+    findings.forEach((finding, n) => {
+      const row = el('label', 'answer-finding');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.checked = draft.findings[n];
+      box.onchange = () => { draft.findings[n] = box.checked; };
+      const where = el('code', '', finding.where);
+      row.append(box, el('span', 'answer-sev', finding.severity), where, el('span', 'answer-text', finding.text));
+      form.append(row);
+    });
+  }
+  for (const group of choices) {
+    const key = group.label || group.title || 'q';
+    const row = el('div', 'answer-group');
+    const label = el('div', 'answer-label', group.label || group.title || t('answer.choice'));
+    label.title = group.title;
+    const buttons = el('div', 'answer-options');
+    for (const option of group.options) {
+      const button = el('button', 'answer-option', `${option.key})`);
+      button.type = 'button';
+      button.title = option.text;
+      button.classList.toggle('on', draft.picked[key] === option.key);
+      button.onclick = () => {
+        draft.picked[key] = draft.picked[key] === option.key ? null : option.key;
+        for (const other of buttons.children) other.classList.toggle('on', other === button && draft.picked[key] === option.key);
+      };
+      buttons.append(button);
+    }
+    const note = el('input', 'answer-note');
+    note.placeholder = t('answer.note');
+    note.value = draft.notes[key] || '';
+    note.oninput = () => { draft.notes[key] = note.value; };
+    row.append(label, buttons, note);
+    form.append(row);
+  }
+  for (const question of questions) {
+    const key = `q:${question.label}`;
+    const row = el('div', 'answer-group');
+    const label = el('div', 'answer-label', question.label);
+    label.title = question.text;
+    const input = el('input', 'answer-note wide');
+    input.placeholder = question.text;
+    input.value = draft.notes[key] || '';
+    input.oninput = () => { draft.notes[key] = input.value; };
+    row.append(label, input);
+    form.append(row);
+  }
+  const extra = el('textarea', 'answer-extra');
+  extra.rows = 1;
+  extra.placeholder = t('answer.extra');
+  extra.value = draft.notes['*'] || '';
+  extra.oninput = () => { draft.notes['*'] = extra.value; };
+  const actions = el('div', 'answer-actions');
+  const sent = async (text, button) => {
+    if (await sendToChat(tab, text, { button })) tab.answerDraft = null;
+  };
+  if (findings.length) {
+    const chosen = () => findings.filter((_, n) => draft.findings[n]);
+    const list = () => chosen().map((f, n) => `${n + 1}. \`${f.where}\` (${f.severity})`).join('\n');
+    const post = el('button', 'btn primary', t('pick.post'));
+    post.onclick = () => (chosen().length ? sent([t('pick.postPrompt'), list(), extra.value.trim()].filter(Boolean).join('\n'), post) : toast(t('pick.none')));
+    const apply = el('button', 'btn', t('pick.apply'));
+    apply.onclick = () => (chosen().length ? sent([t('pick.applyPrompt'), list(), extra.value.trim()].filter(Boolean).join('\n'), apply) : toast(t('pick.none')));
+    actions.append(post, apply);
+  }
+  if (choices.length || questions.length) {
+    const send = el('button', 'btn primary', t('answer.send'));
+    send.onclick = () => {
+      const lines = [];
+      for (const group of choices) {
+        const key = group.label || group.title || 'q';
+        const pick = draft.picked[key];
+        const note = (draft.notes[key] || '').trim();
+        if (!pick && !note) continue;
+        const answer = [pick && `${pick})`, note].filter(Boolean).join(' – ');
+        lines.push(choices.length === 1 && !group.label ? answer : `${group.label || group.title}: ${answer}`);
+      }
+      for (const question of questions) {
+        const note = (draft.notes[`q:${question.label}`] || '').trim();
+        if (note) lines.push(`${question.label}. ${note}`);
+      }
+      if (extra.value.trim()) lines.push(extra.value.trim());
+      if (!lines.length) {
+        toast(t('answer.empty'));
+        return;
+      }
+      sent(lines.join('\n'), send);
+    };
+    actions.append(send);
+  }
+  if (yesNo && !findings.length) {
+    const yes = el('button', 'btn', t('answer.yes'));
+    yes.onclick = () => sent([t('answer.yesText'), extra.value.trim()].filter(Boolean).join(' – '), yes);
+    const no = el('button', 'btn', t('answer.no'));
+    no.onclick = () => sent([t('answer.noText'), extra.value.trim()].filter(Boolean).join(' – '), no);
+    actions.append(yes, no);
+  }
+  form.append(extra, actions);
+  return form;
+}
+
+// ---- code blocks in answers: rewrite, SQL placeholders, results back --------------------------
+
+const PROSE_LANGS = ['', 'text', 'txt', 'plaintext', 'markdown', 'md'];
+const SQL_LANGS = ['sql', 'mysql', 'mariadb', 'pgsql', 'postgres', 'postgresql', 'sqlite', 'tsql', 'plsql'];
+const SQL_START = /^\s*(select|with|update|delete|insert|explain|show|describe|replace)\b/i;
+
+// Values still to fill in: <kundennr>, {id}, :id, a lone ?, XXX, TODO.
+function sqlPlaceholders(sql) {
+  const found = new Set();
+  const text = sql.replace(/'(?:[^'\\]|\\.)*'/g, (s) => (/<[^<>]+>|XXX|TODO/.test(s) ? s : "''"));  // inside strings only <…>, XXX, TODO
+  for (const m of text.matchAll(/<[^<>\n]{1,40}>|\{\{?\s*\w+\s*\}?\}|(?<![:\w]):[a-zA-Z_]\w*|(?<![\w'"])\?(?![\w'"])|\bX{3,}\b|\bTODO\b/g)) found.add(m[0]);
+  return [...found].slice(0, 6);
+}
+
+// The column names of a query's outer SELECT, where they can be told: aliases, or the last name.
+function sqlColumns(sql) {
+  const m = sql.match(/^\s*(?:with\b[\s\S]*?\)\s*)?select\s+(?:distinct\s+)?([\s\S]+?)\s+from\s/i);
+  if (!m) return [];
+  const cols = [];
+  let depth = 0;
+  let part = '';
+  for (const ch of m[1]) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) {
+      cols.push(part);
+      part = '';
+    } else part += ch;
+  }
+  cols.push(part);
+  return cols.map((col) => {
+    const c = col.trim();
+    const alias = c.match(/\bas\s+[`"']?([\w ]+?)[`"']?$/i) || c.match(/[\s)][`"']?(\w+)[`"']?$/);
+    if (alias) return alias[1];
+    return c.split('.').pop().replace(/[`"']/g, '');
+  }).filter((c) => c && c.length <= 40).slice(0, 30);
+}
+
+// A block without a language that reads like sentences (a ticket text, a reply), not a command.
+const looksLikeProse = (text) => /\p{L}{3,}\s+\p{L}{3,}\s+\p{L}{3,}/u.test(text) && !/^\s*[$#>]|[{};]\s*$/m.test(text);
+
+function enhanceAnswerBlocks(tab, node) {
+  let sqlNo = 0;
+  for (const box of node.querySelectorAll('.codeblock')) {
+    const bar = box.querySelector('.codeblock-bar');
+    const code = box.querySelector('code');
+    if (!bar || !code) continue;
+    const text = code.textContent.replace(/\n$/, '');
+    const lang = (bar.querySelector('.codeblock-lang')?.textContent || '').toLowerCase();
+    const tools = el('span', 'codeblock-tools f-answerHelpers');
+    if (SQL_LANGS.includes(lang) || (lang === 'code' && SQL_START.test(text))) {
+      sqlNo += 1;
+      const n = sqlNo;
+      const holes = sqlPlaceholders(text);
+      if (holes.length) {
+        const warn = el('span', 'codeblock-warn', `⚠ ${holes.join(' ')}`);
+        warn.title = t('sql.placeholders');
+        tools.append(warn);
+        const copy = bar.querySelector('.codeblock-copy');
+        copy?.addEventListener('click', () => {
+          if (feature('answerHelpers')) toast(t('sql.placeholdersCopied', { list: holes.join(', ') }));
+        });
+      }
+      const result = el('button', 'codeblock-copy', t('sql.result'));
+      result.type = 'button';
+      result.title = t('sql.resultHint');
+      result.onclick = () => sqlResultBox(tab, box, n, text);
+      tools.append(result);
+    } else if (PROSE_LANGS.includes(lang) || (lang === 'code' && looksLikeProse(text))) {
+      for (const [key, prompt] of [['rw.short', 'rw.shortPrompt'], ['rw.en', 'rw.enPrompt'], ['rw.de', 'rw.dePrompt'], ['rw.ste', 'rw.stePrompt']]) {
+        const button = el('button', 'codeblock-copy', t(key));
+        button.type = 'button';
+        button.title = t('rw.hint');
+        button.onclick = () => sendToChat(tab, `${t(prompt)}\n\`\`\`\n${text}\n\`\`\``, { show: false, button });
+        tools.append(button);
+      }
+    }
+    if (tools.childElementCount) bar.insertBefore(tools, bar.querySelector('.codeblock-copy'));
+  }
+}
+
+function sqlResultBox(tab, box, n, sql) {
+  if (box.nextElementSibling?.classList.contains('sql-result')) {
+    box.nextElementSibling.querySelector('textarea').focus();
+    return;
+  }
+  const form = el('div', 'sql-result f-answerHelpers');
+  const area = el('textarea');
+  area.rows = 5;
+  area.placeholder = t('sql.paste');
+  const cols = sqlColumns(sql);
+  const send = el('button', 'btn primary', t('sql.send'));
+  const cancel = el('button', 'btn', t('cancel'));
+  cancel.onclick = () => form.remove();
+  send.onclick = async () => {
+    const rows = area.value.replace(/\s+$/, '');
+    const head = t('sql.resultPrompt', { n, first: plain(sql.split('\n')[0]).slice(0, 80) })
+      + (cols.length ? `\n${t('sql.columns', { cols: cols.join(' | ') })}` : '');
+    const body = rows ? `\n\`\`\`\n${rows}\n\`\`\`` : `\n${t('sql.noRows')}`;
+    if (await sendToChat(tab, head + body, { show: false, button: send })) form.remove();
+  };
+  const actions = el('div', 'answer-actions');
+  actions.append(cancel, send);
+  form.append(area, actions);
+  box.after(form);
+  area.focus();
+}
+
+// ---- the merge requests page ----------------------------------------------------------------
+// Every open merge request of the projects the user works in, on every GitLab glab is signed in
+// to (clida/mrs.py): by default the ones nobody has reviewed yet, else all, the ones asking for the
+// user's review, or their own; by author and by a search. Each shows every reviewer's state, and
+// the user approves, takes an approval back or requests changes from here, or has a chat review it.
+
+const MR_VIEWS = ['pending', 'all', 'asked', 'mine'];
+const MR_REVIEWED = ['REVIEWED', 'REQUESTED_CHANGES', 'APPROVED'];
+const mrFilter = () => (state.mrFilter ||= { view: 'pending', author: '', query: '', ...store.get('mrFilter', {}) });
+
+const mrInView = (row, view) => (view === 'pending' ? !row.draft && !row.reviewed_any
+  : view === 'asked' ? row.asked : view === 'mine' ? row.mine : true);
+
+function mrMatches(row) {
+  const { view, author, query } = mrFilter();
+  if (!mrInView(row, view) || (author && row.author !== author)) return false;
+  const words = query.trim().toLowerCase();
+  if (!words) return true;
+  const text = [`!${row.iid}`, row.title, row.author, row.author_name, row.source, row.project].join(' ').toLowerCase();
+  return words.split(/\s+/).every((word) => text.includes(word));
+}
+
+function openMrPage() {
+  const dialog = $('#mr-dialog');
+  if (!dialog.open) dialog.showModal();
+  loadMrs(false);
+}
+
+async function loadMrs(fresh) {
+  if (!fresh && !state.mrPage?.data) {
+    // The list as last loaded, at once; the up to date one follows in a few seconds.
+    try {
+      const last = await api('GET', '/api/mrs?last=1');
+      if (last?.rows) state.mrPage = { data: last };
+    } catch { /* a server from before this: just wait for the load */ }
+  }
+  state.mrPage = { ...(state.mrPage || {}), loading: true, error: null };
+  renderMrPage();
+  try {
+    state.mrPage = { data: await api('GET', `/api/mrs${fresh ? '?fresh=1' : ''}`) };
+  } catch (e) {
+    state.mrPage = { ...state.mrPage, loading: false, error: e.message };
+  }
+  renderMrPage();
+}
+
+function renderMrPage() {
+  const body = $('#mr-body');
+  // Drawn again when the fresh list comes: what is being typed into the search stays, and its place.
+  const typing = document.activeElement?.classList.contains('mr-search') ? document.activeElement : null;
+  const caret = typing ? [typing.selectionStart, typing.selectionEnd] : null;
+  const { data, error, loading } = state.mrPage || {};
+  const head = el('div', 'conn-head');
+  const refresh = el('button', 'btn', t(loading ? 'mr.loading' : 'mr.refresh'));
+  refresh.disabled = !!loading;
+  refresh.onclick = () => loadMrs(true);
+  head.append(el('p', 'settings-hint', t('mr.hint')), refresh);
+  const parts = [head];
+  if (error) parts.push(el('p', 'settings-hint settings-warn', error));
+  for (const message of data?.errors || []) parts.push(el('p', 'settings-hint settings-warn', message));
+  if (data && data.hosts === 0) parts.push(el('p', 'settings-hint settings-warn', t('mr.noHosts')));
+  if (data) {
+    parts.push(mrFilterBar(data.rows));
+    const list = el('div', 'mr-list');
+    state.mrList = list;
+    parts.push(list);
+  } else if (loading) parts.push(el('p', 'settings-hint', t('mr.loadingLong')));
+  body.replaceChildren(...parts);
+  if (data) renderMrList();
+  if (caret) {
+    const search = body.querySelector('.mr-search');
+    search?.focus();
+    search?.setSelectionRange(...caret);
+  }
+}
+
+function mrFilterBar(rows) {
+  const filter = mrFilter();
+  const bar = el('div', 'mr-filters');
+  const view = el('select');
+  for (const key of MR_VIEWS) {
+    const option = el('option', '', t(`mr.view.${key}`, { n: rows.filter((row) => mrInView(row, key)).length }));
+    option.value = key;
+    view.append(option);
+  }
+  view.value = filter.view;
+  const author = el('select');
+  const everyone = el('option', '', t('mr.allAuthors'));
+  everyone.value = '';
+  author.append(everyone);
+  const names = new Map(rows.map((row) => [row.author, row.author_name || row.author]));
+  for (const [name, full] of [...names].sort((a, b) => a[1].localeCompare(b[1]))) {
+    const option = el('option', '', full);
+    option.value = name;
+    author.append(option);
+  }
+  author.value = names.has(filter.author) ? filter.author : '';
+  const search = el('input', 'mr-search');
+  search.type = 'search';
+  search.placeholder = t('mr.search');
+  search.value = filter.query;
+  const changed = () => {
+    Object.assign(filter, { view: view.value, author: author.value, query: search.value });
+    store.set('mrFilter', filter);
+    renderMrList();
+  };
+  view.onchange = changed;
+  author.onchange = changed;
+  search.oninput = changed;
+  bar.append(view, author, search);
+  return bar;
+}
+
+function renderMrList() {
+  const list = state.mrList;
+  const rows = state.mrPage?.data?.rows;
+  if (!list || !rows) return;
+  const shown = rows.filter(mrMatches);
+  const projects = new Set(rows.map((row) => row.project));
+  list.replaceChildren(...(shown.length ? shown.map((row) => mrRow(row, projects.size > 1))
+    : [el('p', 'settings-hint', t(`mr.none.${mrFilter().view}`))]));
+}
+
+function mrBadge(text, cls = '') {
+  return el('span', `mr-badge ${cls}`, text);
+}
+
+const REVIEW_STATE_CLASS = { APPROVED: 'good', REQUESTED_CHANGES: 'bad', REVIEWED: 'warn', REVIEW_STARTED: 'warn' };
+
+function mrRow(row, withProject) {
+  const box = el('div', 'conn-row mr-row');
+  const what = el('div', 'conn-what');
+  const title = el('a', 'mr-title', `!${row.iid} ${row.title}`);
+  title.href = row.url;
+  title.onclick = (ev) => {
+    ev.preventDefault();
+    openExternal(row.url);
+  };
+  const when = row.created ? dates().short.format(new Date(row.created)) : '';
+  const meta = el('div', 'mr-meta', [row.mine ? t('mr.byYou') : row.author_name || row.author,
+    withProject ? row.project : '', when && t('mr.created', { when })].filter(Boolean).join(' · '));
+  const badges = el('div', 'mr-badges');
+  if (row.draft) badges.append(mrBadge(t('mr.draft')));
+  if (!row.reviewed_any) badges.append(mrBadge(t('mr.noReview'), 'warn'));
+  for (const reviewer of row.reviewers) {
+    const who = reviewer.user === state.mrPage?.data?.me?.[row.host] ? t('mr.you') : reviewer.user;
+    badges.append(mrBadge(`${who}: ${t(`mr.rstate.${reviewer.state || 'UNREVIEWED'}`)}`, REVIEW_STATE_CLASS[reviewer.state] || ''));
+  }
+  for (const user of row.approved_by.filter((name) => !row.reviewers.some((r) => r.user === name))) {
+    badges.append(mrBadge(`${user}: ${t('mr.rstate.APPROVED')}`, 'good'));
+  }
+  if (row.new_pushes) badges.append(mrBadge(t('mr.newPushes', { n: row.new_pushes }), 'warn'));
+  if (row.threads_open) badges.append(mrBadge(t('mr.openThreads', { n: row.threads_open }), 'warn'));
+  if (row.pipeline) badges.append(mrBadge(t('mr.pipeline', { status: row.pipeline }), row.pipeline === 'success' ? 'good' : row.pipeline === 'failed' ? 'bad' : ''));
+  if (row.conflicts) badges.append(mrBadge(t('mr.conflicts'), 'bad'));
+  if (row.behind) badges.append(mrBadge(t('mr.behindTarget', { target: row.target }), 'warn'));
+  what.append(title, meta, badges);
+  if (row.chats?.length) {
+    const chats = el('div', 'mr-chats');
+    for (const chat of row.chats) {
+      const link = el('button', 'link-btn', chat.title);
+      link.type = 'button';
+      link.onclick = () => {
+        $('#mr-dialog').close();
+        openSession(chat.id);
+      };
+      chats.append(link);
+    }
+    what.append(chats);
+  }
+  const actions = el('div', 'conn-actions');
+  const button = (label, onclick, cls = 'btn') => {
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.disabled = !!row.busy;
+    b.onclick = onclick;
+    actions.append(b);
+  };
+  const chat = row.chats?.[0];
+  if (!row.mine) {
+    if (row.approved_by_me) button(t('mr.unapprove'), () => mrAct(row, 'unapprove'));
+    else if (row.can_approve) button(t('mr.approve'), () => mrAct(row, 'approve'), 'btn approve');
+    if (row.my_state !== 'REQUESTED_CHANGES') button(t('mr.requestChanges'), () => mrAct(row, 'request_changes'), 'btn danger');
+    const reviewedByMe = row.approved_by_me || MR_REVIEWED.includes(row.my_state);
+    if (chat && row.new_pushes) button(t('mr.reviewAgain'), () => inChat(chat.id, t('mr.reviewAgainPrompt', { url: row.url })), 'btn primary');
+    if (!chat || !reviewedByMe) button(t('mr.startReview'), () => startMrChat(row, `${t('mr.reviewTitle')} !${row.iid}`, reviewCommand(row.url)));
+  } else {
+    if (row.threads_open) button(t('mr.fixThreads'), () => (chat ? inChat(chat.id, t('mr.fixThreadsPrompt', { url: row.url })) : startMrChat(row, `!${row.iid}`, t('mr.fixThreadsPrompt', { url: row.url }))), 'btn primary');
+    if (row.conflicts || row.behind) button(t('mr.resolve'), () => (chat ? inChat(chat.id, t('mr.resolvePrompt', { url: row.url })) : startMrChat(row, `!${row.iid}`, t('mr.resolvePrompt', { url: row.url }))));
+  }
+  if (chat) button(t('mr.openChat'), () => {
+    $('#mr-dialog').close();
+    openSession(chat.id);
+  });
+  box.append(what, actions);
+  return box;
+}
+
+// Approve, take the approval back, or request changes, as the user: asked first, since it shows on
+// GitLab for everyone. An approval holds the version shown here; GitLab refuses it after a new push.
+async function mrAct(row, action) {
+  const subject = el('strong', '', `!${row.iid} ${row.title}`);
+  if (!(await ask({ title: t(`mr.act.${action}.title`), text: textWith(`mr.act.${action}.text`, { mr: subject }),
+    yes: t(`mr.act.${action}.yes`), danger: action === 'request_changes' }))) return;
+  row.busy = true;
+  renderMrList();
+  try {
+    const fresh = await api('POST', '/api/mrs/action', { url: row.url, action, sha: action === 'approve' ? row.head_sha : null });
+    const rows = state.mrPage?.data?.rows || [];
+    const at = rows.findIndex((other) => other.url === row.url);
+    if (at >= 0 && fresh.url) rows[at] = { ...rows[at], ...fresh, busy: false };
+    toast(t(`mr.act.${action}.done`, { iid: row.iid }));
+    for (const tab of state.tabs) tab.ctxSignature = null;  // the chips show the new state
+    state.mrStates?.delete(row.url);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    row.busy = false;
+    renderMrList();
+  }
+}
+
+const reviewCommand = (url) => (state.mrPage?.data?.review || '/code-review {url}').replaceAll('{url}', url);
+
+async function inChat(sid, text) {
+  $('#mr-dialog').close();
+  openSession(sid);
+  const tab = state.tabs.find((other) => tabSession(other) === sid);
+  if (tab) await sendToChat(tab, text, { show: true });
+}
+
+// A new chat in the local checkout of the merge request's project, with the prompt sent.
+async function startMrChat(mr, title, prompt) {
+  if (!mr.cwd) {
+    toast(t('mr.noCheckout', { project: mr.project || '' }));
+    return;
+  }
+  const folder = state.folders.find((f) => /review/i.test(f.name))?.id || null;
+  let started;
+  try {
+    started = await api('POST', '/api/terminals', { cwd: mr.cwd, title, folder });
+  } catch (e) {
+    toast(e.message);
+    return;
+  }
+  $('#mr-dialog').close();
+  await refreshSessions();
+  if (!findTab(started.id)) addTab(started.id, 'terminal', started.session_id);
+  activate(started.id);
+  const tab = findTab(started.id);
+  if (tab) await sendToChat(tab, prompt, { show: true });
+}
+
+// ---- the worktrees page ---------------------------------------------------------------------
+// Every worktree of a repository, also the ones Claude made with git worktree add: which are
+// merged into the remote's default branch, which hold uncommitted work, which chat used them.
+// Done ones go in one go; the main checkout can catch up with its upstream.
+
+async function openWtPage() {
+  const dialog = $('#wt-dialog');
+  if (!dialog.open) dialog.showModal();
+  state.wt ||= { picked: new Set(), filter: 'all', sizes: new Map() };
+  try {
+    state.wt.repos = (await api('GET', '/api/repos')).repos;
+  } catch (e) {
+    state.wt.error = e.message;
+  }
+  state.wt.top ||= state.wt.repos?.[0]?.top || null;
+  loadWorktrees();
+}
+
+async function loadWorktrees() {
+  const wt = state.wt;
+  if (!wt.top) {
+    renderWtPage();
+    return;
+  }
+  wt.loading = true;
+  wt.error = null;
+  renderWtPage();
+  try {
+    wt.data = await api('GET', `/api/worktrees?top=${encodeURIComponent(wt.top)}`);
+    const paths = new Set(wt.data.worktrees.map((w) => w.path));
+    wt.picked = new Set([...wt.picked].filter((p) => paths.has(p)));
+  } catch (e) {
+    wt.error = e.message;
+  }
+  wt.loading = false;
+  renderWtPage();
+}
+
+// Done: merged into the default branch, or a detached checkout (a review's) of pushed commits.
+const wtDone = (w) => (w.merged || (!w.branch && w.pushed)) && !w.dirty && !w.running && w.exists;
+// What removing loses: uncommitted files, or commits only a detached HEAD has.
+const wtLoses = (w) => w.dirty || (!w.branch && !w.merged && !w.pushed);
+
+function renderWtPage() {
+  const wt = state.wt;
+  const body = $('#wt-body');
+  const head = el('div', 'wt-head');
+  const repo = el('select');
+  for (const r of wt.repos || []) {
+    const option = el('option', '', r.label);
+    option.value = r.top;
+    repo.append(option);
+  }
+  repo.value = wt.top || '';
+  repo.onchange = () => {
+    wt.top = repo.value;
+    wt.picked.clear();
+    loadWorktrees();
+  };
+  const filter = el('select');
+  for (const key of ['all', 'done', 'open', 'dirty']) {
+    const option = el('option', '', t(`wt.filter.${key}`));
+    option.value = key;
+    filter.append(option);
+  }
+  filter.value = wt.filter;
+  filter.onchange = () => {
+    wt.filter = filter.value;
+    renderWtPage();
+  };
+  const reload = el('button', 'btn', t(wt.loading ? 'wt.loading' : 'wt.reload'));
+  reload.disabled = !!wt.loading;
+  reload.onclick = loadWorktrees;
+  head.append(repo, filter, reload);
+  const parts = [head];
+  if (wt.error) parts.push(el('p', 'settings-hint settings-warn', wt.error));
+  const data = wt.data;
+  if (data && data.top === wt.top) {
+    const main = data.main || {};
+    const mainRow = el('div', 'wt-main');
+    const facts = [main.branch || t('ctx.detached', { sha: main.sha || '?' })];
+    if (main.behind) facts.push(`↓${main.behind}`);
+    if (main.ahead) facts.push(`↑${main.ahead}`);
+    if (main.dirty) facts.push(t('ctx.dirty', { n: main.dirty }));
+    mainRow.append(el('span', '', t('wt.main', { facts: facts.join(' · ') })));
+    const pull = el('button', 'btn', t('wt.pull'));
+    pull.title = t('wt.pullHint');
+    pull.onclick = async () => {
+      pull.disabled = true;
+      try {
+        const done = await api('POST', '/api/worktrees/pull', { top: wt.top });
+        toast(done.said || t('wt.pulled'));
+      } catch (e) {
+        toast(e.message);
+      }
+      loadWorktrees();
+    };
+    mainRow.append(pull);
+    parts.push(mainRow);
+    const all = data.worktrees;
+    const done = all.filter(wtDone);
+    const shown = all.filter((w) => (wt.filter === 'done' ? wtDone(w) : wt.filter === 'open' ? !wtDone(w) : wt.filter === 'dirty' ? w.dirty : true));
+    const summary = el('div', 'wt-summary');
+    summary.append(el('span', '', t('wt.summary', { n: all.length, done: done.length, dirty: all.filter((w) => w.dirty).length })));
+    const pickDone = el('button', 'btn', t('wt.pickDone', { n: done.length }));
+    pickDone.disabled = !done.length;
+    pickDone.onclick = () => {
+      for (const w of done) wt.picked.add(w.path);
+      renderWtPage();
+    };
+    const remove = el('button', 'btn danger', t('wt.remove', { n: wt.picked.size }));
+    remove.disabled = !wt.picked.size || wt.removing;
+    remove.onclick = () => removeWorktrees();
+    summary.append(pickDone, remove);
+    parts.push(summary);
+    const list = el('div', 'wt-list');
+    for (const w of shown) list.append(wtRow(w));
+    if (!shown.length) list.append(el('p', 'settings-hint', t('wt.none')));
+    parts.push(list);
+  } else if (wt.loading) parts.push(el('p', 'settings-hint', t('wt.loadingLong')));
+  body.replaceChildren(...parts);
+}
+
+function wtRow(w) {
+  const wt = state.wt;
+  const row = el('label', 'wt-row');
+  const box = el('input');
+  box.type = 'checkbox';
+  box.checked = wt.picked.has(w.path);
+  box.disabled = w.running;
+  box.onchange = () => {
+    if (box.checked) wt.picked.add(w.path);
+    else wt.picked.delete(w.path);
+    renderWtPage();
+  };
+  const what = el('div', 'wt-what');
+  const name = el('div', 'wt-name');
+  name.append(el('strong', '', w.name), el('span', 'muted', ` ${w.branch || t('ctx.detached', { sha: (w.head || '').slice(0, 9) })}`));
+  name.title = w.path;
+  const badges = el('div', 'mr-badges');
+  badges.append(w.merged ? mrBadge(t('wt.merged'), 'good') : !w.branch && w.pushed ? mrBadge(t('wt.pushed'), 'good') : mrBadge(t('wt.notMerged')));
+  if (w.dirty) badges.append(mrBadge(t('ctx.dirty', { n: w.dirty }), 'warn'));
+  if (w.running) badges.append(mrBadge(t('wt.running'), 'bad'));
+  if (w.clida) badges.append(mrBadge('CLIDA'));
+  if (!w.exists) badges.append(mrBadge(t('wt.gone'), 'warn'));
+  if (w.changed) badges.append(mrBadge(t('wt.changed', { when: dates().day.format(new Date(w.changed * 1000)) })));
+  const size = wt.sizes.get(w.path);
+  const sizeBtn = el('button', 'link-btn', size == null ? t('wt.size') : `${(size / 1e6).toFixed(0)} MB`);
+  sizeBtn.type = 'button';
+  sizeBtn.onclick = async (ev) => {
+    ev.preventDefault();
+    sizeBtn.disabled = true;
+    try {
+      wt.sizes.set(w.path, (await api('POST', '/api/worktrees/size', { top: wt.top, path: w.path })).bytes);
+    } catch (e) {
+      toast(e.message);
+    }
+    renderWtPage();
+  };
+  badges.append(sizeBtn);
+  what.append(name, badges);
+  if (w.chats?.length) {
+    const chats = el('div', 'mr-chats');
+    for (const chat of w.chats) {
+      const link = el('button', 'link-btn', chat.title);
+      link.type = 'button';
+      link.onclick = (ev) => {
+        ev.preventDefault();
+        $('#wt-dialog').close();
+        openSession(chat.id);
+      };
+      chats.append(link);
+    }
+    what.append(chats);
+  }
+  row.append(box, what);
+  return row;
+}
+
+async function removeWorktrees() {
+  const wt = state.wt;
+  const picked = wt.data.worktrees.filter((w) => wt.picked.has(w.path));
+  if (!picked.length) return;
+  const dirty = picked.filter((w) => w.dirty);
+  const unmerged = picked.filter((w) => w.branch && !w.merged);
+  const lonely = picked.filter((w) => !w.branch && !w.merged && !w.pushed);
+  const text = [t('wt.removeText', { n: picked.length })];
+  if (unmerged.length) text.push(' ', t('wt.removeUnmerged', { n: unmerged.length }));
+  if (lonely.length) text.push(' ', t('wt.removeLonely', { n: lonely.length }));
+  if (dirty.length) text.push(' ', t('wt.removeDirty', { n: dirty.length }));
+  if (!(await ask({ title: t('wt.removeTitle'), text, yes: t('wt.remove', { n: picked.length }), danger: true }))) return;
+  wt.removing = true;
+  renderWtPage();
+  let results = [];
+  try {
+    results = (await api('POST', '/api/worktrees/remove', { top: wt.top, paths: picked.map((w) => w.path), force: picked.some(wtLoses) })).results;
+  } catch (e) {
+    toast(e.message);
+  }
+  wt.removing = false;
+  const failed = results.filter((r) => r.error);
+  wt.picked = new Set(failed.map((r) => r.path));
+  toast(failed.length
+    ? t('wt.removedSome', { n: results.length - failed.length, failed: failed.length, error: `${failed[0].path.split('/').pop()}: ${failed[0].error}` })
+    : t('wt.removed', { n: results.length, branches: results.filter((r) => r.branch_deleted).length }));
+  refreshSessions();
+  loadWorktrees();
+}
+
+// ---- start page: what was done with Claude on which day (clida/journal.py) ----------------------
+// Shown while no tab is active: after the last tab is closed, or with a click on "CLIDA". A calendar
+// of a month (each day shaded by its prompts), the month's figures, and the chats of the day picked,
+// for the daily standup; on request Claude sums the day up.
+
+const isoDay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const dateOf = (iso) => new Date(`${iso}T00:00:00`);  // local midnight
+const homeShown = () => !$('#home').hidden;
+const journal = () => (state.journal ||= { month: null, day: null, monthData: null, dayData: null, open: new Set(),
+  summing: null, summaryError: null, seq: 0 });
+
+function goHome() {
+  state.active = null;
+  for (const tab of state.tabs) tab.root.classList.remove('active');
+  saveTabs();
+  paint();
+}
+
+// quiet: a refresh of what is shown (every 20 s); renders only what changed.
+async function loadJournal({ quiet = false } = {}) {
+  const j = journal();
+  const today = isoDay(new Date());
+  // The page opens on the last day worked before today, what the daily asks about; so again on a
+  // new day, as the window stays open for days.
+  const fresh = !j.day || (!quiet && j.openedOn !== today);
+  if (fresh) {
+    j.day = null;
+    j.month = today.slice(0, 7);
+    j.openedOn = today;
+  }
+  if (!quiet) renderHome();
+  await loadMonth({ quiet });
+  if (fresh) {
+    j.day = j.monthData?.previous || today;
+    if (j.day.slice(0, 7) !== j.month) {
+      j.month = j.day.slice(0, 7);
+      await loadMonth();
+    } else {
+      renderCalendar();
+    }
+  }
+  await loadDay({ quiet });
+}
+
+async function loadMonth({ quiet = false } = {}) {
+  const j = journal();
+  const month = j.month;
+  try {
+    const data = await api('GET', `/api/journal/month?m=${month}`);
+    if (j.month !== month) return;  // another month was picked meanwhile
+    const same = quiet && JSON.stringify(data) === JSON.stringify(j.monthData);
+    j.monthData = data;
+    j.monthError = null;
+    if (same) return;
+  } catch (e) {
+    if (j.month !== month) return;
+    j.monthError = e.message;
+  }
+  renderCalendar();
+  renderStats();
+}
+
+async function loadDay({ quiet = false } = {}) {
+  const j = journal();
+  const day = j.day;
+  const seq = ++j.seq;
+  if (!quiet) {
+    j.dayData = j.dayData?.day === day ? j.dayData : null;
+    renderDay();
+  }
+  try {
+    const data = await api('GET', `/api/journal/day?d=${day}`);
+    if (seq !== j.seq) return;
+    const same = quiet && JSON.stringify(data) === JSON.stringify(j.dayData);
+    j.dayData = data;
+    j.dayError = null;
+    if (same) return;
+  } catch (e) {
+    if (seq !== j.seq) return;
+    j.dayError = e.message;
+  }
+  renderDay();
+}
+
+function pickDay(iso) {
+  const j = journal();
+  j.day = iso;
+  if (iso.slice(0, 7) !== j.month) {
+    j.month = iso.slice(0, 7);
+    j.monthData = null;
+    renderStats();
+    loadMonth();
+  }
+  renderCalendar();
+  loadDay();
+}
+
+function shiftMonth(step) {
+  const j = journal();
+  const [y, m] = j.month.split('-').map(Number);
+  j.month = isoDay(new Date(y, m - 1 + step, 1)).slice(0, 7);
+  renderCalendar();
+  renderStats();
+  loadMonth();
+}
+
+function renderHome() {
+  renderCalendar();
+  renderStats();
+  renderDay();
+}
+
+function homeButton(name, label, onclick) {
+  const button = el('button', 'icon-btn');
+  button.type = 'button';
+  button.append(icon(name));
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.onclick = onclick;
+  return button;
+}
+
+// 0 for a day without chats, else 1-4 by its prompts, on a log scale: one long day would leave all
+// others in the palest step.
+function dayLevel(info, max) {
+  if (!info) return 0;
+  if (!info.prompts) return 1;
+  return 1 + Math.min(3, Math.floor((4 * Math.log1p(info.prompts)) / Math.log1p(max) - 1e-9));
+}
+
+function dayFigures(info) {
+  if (!info) return t('home.noChats');
+  const parts = [t('home.promptsN', { n: info.prompts }), t('home.chatsN', { n: info.chats })];
+  if (info.cost) parts.push(`≈ ${money(info.cost)}`);
+  return parts.join(' · ');
+}
+
+function renderCalendar() {
+  const j = journal();
+  const box = $('#home-cal');
+  if (!j.month) return;
+  const data = j.monthData?.month === j.month ? j.monthData : null;
+  const [y, m] = j.month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const today = isoDay(new Date());
+
+  const head = el('div', 'cal-head');
+  const prev = homeButton('chevronLeft', t('home.prevMonth'), () => shiftMonth(-1));
+  prev.disabled = !!data?.first && j.month <= data.first.slice(0, 7);
+  const next = homeButton('chevronRight', t('home.nextMonth'), () => shiftMonth(1));
+  next.disabled = j.month >= today.slice(0, 7);
+  head.append(prev, el('h2', 'cal-title', dates().month.format(first)), next);
+
+  const grid = el('div', 'cal-grid');
+  for (let i = 0; i < 7; i++) grid.append(el('span', 'cal-wd', dates().weekday.format(new Date(2024, 0, 1 + i))));  // a Monday
+  for (let i = 0; i < (first.getDay() + 6) % 7; i++) grid.append(el('span', 'cal-pad'));
+  const days = data?.days || {};
+  const max = Math.max(1, ...Object.values(days).map((d) => d.prompts));
+  for (let d = 1, n = new Date(y, m, 0).getDate(); d <= n; d++) {
+    const iso = `${j.month}-${String(d).padStart(2, '0')}`;
+    const info = days[iso];
+    const cell = el('button', 'cal-day', String(d));
+    cell.type = 'button';
+    cell.dataset.level = String(dayLevel(info, max));
+    cell.classList.toggle('today', iso === today);
+    cell.classList.toggle('picked', iso === j.day);
+    cell.setAttribute('aria-pressed', String(iso === j.day));
+    cell.disabled = iso > today;
+    cell.title = `${dates().long.format(dateOf(iso))}\n${data ? dayFigures(info) : t('home.loading')}`;
+    cell.onclick = () => pickDay(iso);
+    grid.append(cell);
+  }
+
+  const legend = el('div', 'cal-legend');
+  legend.title = t('home.legendHint');
+  legend.append(el('span', '', t('home.less')));
+  for (let level = 0; level <= 4; level++) {
+    const swatch = el('span', 'cal-swatch');
+    swatch.dataset.level = String(level);
+    legend.append(swatch);
+  }
+  legend.append(el('span', '', t('home.more')));
+  box.replaceChildren(head, grid, legend);
+}
+
+function renderStats() {
+  const j = journal();
+  const box = $('#home-stats');
+  if (!j.month) return;
+  const data = j.monthData?.month === j.month ? j.monthData : null;
+  const [y, m] = j.month.split('-').map(Number);
+  const head = el('h2', 'home-card-title', t('home.monthFigures', { month: dates().month.format(new Date(y, m - 1, 1)) }));
+  if (!data) {
+    box.replaceChildren(head, el('p', 'home-note', j.monthError || t('home.loading')));
+    return;
+  }
+  if (!data.totals.days) {
+    box.replaceChildren(head, el('p', 'home-note', t('home.monthEmpty')));
+    return;
+  }
+  const kpis = el('div', 'home-kpis');
+  for (const [value, label] of [
+    [String(data.totals.days), t('home.kpiDays')],
+    [String(data.totals.chats), t('home.kpiChats')],
+    [count(data.totals.prompts), t('home.kpiPrompts')],
+    [`≈ ${money(data.totals.cost)}`, t('home.kpiCost')],
+  ]) {
+    const tile = el('div', 'home-kpi');
+    tile.append(el('strong', '', value), el('span', '', label));
+    kpis.append(tile);
+  }
+  const parts = [head, kpis];
+
+  if (data.projects.length) {
+    const list = el('div', 'home-bars');
+    const top = Math.max(...data.projects.map((p) => p.prompts), 1);
+    for (const project of data.projects) {
+      const row = el('div', 'home-bar');
+      row.title = `${project.label}\n${t('home.promptsN', { n: project.prompts })} · ${t('home.chatsN', { n: project.chats })}`;
+      const track = el('span', 'home-bar-track');
+      const fill = el('span', 'home-bar-fill');
+      fill.style.width = `${Math.max(2, (100 * project.prompts) / top)}%`;
+      track.append(fill);
+      row.append(el('span', 'home-bar-label', project.label), track, el('span', 'home-bar-value', count(project.prompts)));
+      list.append(row);
+    }
+    parts.push(el('h3', 'home-sub', t('home.projects')), list);
+  }
+
+  if (data.tickets.length) {
+    const chips = el('div', 'home-chips');
+    for (const ticket of data.tickets) {
+      chips.append(refChip(ticket.key, ticket.url, { cls: 'is-ticket', title: `${ticket.url}\n${t('home.ticketChats', { n: ticket.chats })}` }));
+    }
+    parts.push(el('h3', 'home-sub', t('home.tickets')), chips);
+  }
+
+  if (data.hours.some(Boolean)) {
+    const chart = el('div', 'home-hours');
+    const top = Math.max(...data.hours);
+    data.hours.forEach((n, hour) => {
+      const col = el('span', 'home-hour');
+      col.title = t('home.hourTitle', { from: String(hour).padStart(2, '0'), to: String((hour + 1) % 24).padStart(2, '0'), n });
+      const bar = el('span', 'home-hour-bar');
+      bar.style.height = n ? `${Math.max(4, (100 * n) / top)}%` : '0';
+      col.append(bar);
+      chart.append(col);
+    });
+    const axis = el('div', 'home-hours-axis');
+    for (const hour of [0, 6, 12, 18, 24]) axis.append(el('span', '', String(hour)));
+    parts.push(el('h3', 'home-sub', t('home.hours')), chart, axis);
+  }
+  box.replaceChildren(...parts);
+}
+
+const clockOf = (seconds) => dates().clock.format(new Date(seconds * 1000));
+
+function dayTotals(data) {
+  const prompts = data.chats.flatMap((chat) => chat.prompts);
+  const times = prompts.map(([when]) => when).sort((a, b) => a - b);
+  return {
+    prompts: prompts.length,
+    cost: data.chats.reduce((sum, chat) => sum + chat.cost, 0),
+    from: times[0], to: times[times.length - 1],
+  };
+}
+
+// The day's chats as bullet points to paste into the daily's notes.
+function dayAsText(data) {
+  const lines = [dates().long.format(dateOf(data.day))];
+  for (const chat of data.chats) {
+    const named = [...chat.refs.tickets.map(([key]) => key), ...chat.refs.mrs.map((url) => `!${mrIid(url)}`)];
+    lines.push(`- ${chat.title}${named.length ? ` (${named.join(', ')})` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+function renderDay() {
+  const j = journal();
+  const box = $('#home-day');
+  if (!j.day) {
+    box.replaceChildren(el('p', 'home-note', t('home.loading')));
+    return;
+  }
+  const today = isoDay(new Date());
+  const data = j.dayData?.day === j.day ? j.dayData : null;
+
+  const head = el('div', 'day-head');
+  head.append(el('h2', 'day-title', dates().long.format(dateOf(j.day))));
+  const jump = el('div', 'seg day-jump');
+  const previous = j.monthData?.previous;
+  for (const [label, hint, iso] of [[t('home.lastWorkday'), t('home.lastWorkdayHint'), previous], [t('home.today'), '', today]]) {
+    const button = el('button', iso === j.day ? 'on' : '', label);
+    button.type = 'button';
+    button.disabled = !iso;
+    if (hint) button.title = hint;
+    button.onclick = () => pickDay(iso);
+    jump.append(button);
+  }
+  head.append(jump);
+  const parts = [head];
+
+  if (!data) {
+    parts.push(el('p', 'home-note', j.dayError || t('home.loading')));
+    box.replaceChildren(...parts);
+    return;
+  }
+  if (!data.chats.length) {
+    parts.push(el('p', 'home-note', t('home.dayEmpty')));
+    box.replaceChildren(...parts);
+    return;
+  }
+  const totals = dayTotals(data);
+  const figures = [t('home.chatsN', { n: data.chats.length }), t('home.promptsN', { n: totals.prompts })];
+  if (totals.cost) figures.push(`≈ ${money(totals.cost)}`);
+  if (totals.from) figures.push(`${clockOf(totals.from)}–${clockOf(totals.to)}`);
+  parts.push(el('p', 'day-figures', figures.join(' · ')));
+
+  const actions = el('div', 'day-actions');
+  const copy = el('button', 'btn');
+  copy.type = 'button';
+  copy.title = t('home.copyListHint');
+  copy.append(icon('copy'), el('span', '', t('home.copyList')));
+  copy.onclick = () => copyText(dayAsText(data), copy);
+  actions.append(copy);
+  const summing = j.summing === data.day || data.summing_up;
+  if (!data.summary && !summing) {
+    const sum = el('button', 'btn primary f-standupSummary', t('home.summarize'));
+    sum.type = 'button';
+    sum.title = t('home.summarizeHint');
+    sum.onclick = () => summarizeDay(data.day);
+    actions.append(sum);
+  }
+  parts.push(actions);
+
+  const summary = summaryBox(data, totals, summing);
+  if (summary) parts.push(summary);
+
+  const list = el('div', 'day-chats');
+  for (const chat of data.chats) list.append(dayChat(data.day, chat));
+  parts.push(list);
+  box.replaceChildren(...parts);
+}
+
+function summaryBox(data, totals, summing) {
+  const j = journal();
+  const error = j.summaryError?.day === data.day ? j.summaryError.message : null;
+  if (!data.summary && !summing && !error) return null;
+  const box = el('section', 'day-summary');
+  if (summing) {
+    box.append(el('p', 'home-note busy', t('home.summing')));
+    return box;
+  }
+  if (error) box.append(el('p', 'error', error));
+  const s = data.summary;
+  if (!s) return box;
+  const body = el('div', 'md day-summary-text');
+  renderMarkdown(body, s.text);
+  const made = new Date(s.made * 1000);
+  const when = `${dates().short.format(made)} ${dates().clock.format(made)}`;
+  const foot = el('div', 'day-summary-foot');
+  const meta = el('span', 'day-summary-meta', t('home.summaryMade', { when, cost: s.cost ? money(s.cost) : '' }));
+  if (s.prompts !== totals.prompts || s.chats !== data.chats.length) meta.append(' · ', el('span', 'day-summary-stale', t('home.summaryStale')));
+  const buttons = el('span', 'day-summary-buttons');
+  foot.append(meta, buttons);
+  const copy = el('button', 'btn');
+  copy.type = 'button';
+  copy.append(icon('copy'), el('span', '', t('copy')));
+  copy.onclick = () => copyText(s.text, copy);
+  const again = el('button', 'btn f-standupSummary', t('home.resummarize'));
+  again.type = 'button';
+  again.title = t('home.summarizeHint');
+  again.onclick = () => summarizeDay(data.day);
+  buttons.append(copy, again);
+  box.append(body, foot);
+  return box;
+}
+
+async function summarizeDay(day) {
+  const j = journal();
+  j.summing = day;
+  j.summaryError = null;
+  renderDay();
+  try {
+    const { summary } = await api('POST', '/api/journal/summary', { day });
+    j.seq++;  // a refresh still on its way knows nothing of it
+    if (j.dayData?.day === day) j.dayData.summary = summary;
+  } catch (e) {
+    j.summaryError = { day, message: e.message };
+  }
+  j.summing = null;
+  if (j.dayData?.day === day) j.dayData.summing_up = false;
+  renderDay();
+}
+
+function dayChat(day, chat) {
+  const j = journal();
+  const item = el('article', 'day-chat');
+  const head = el('div', 'day-chat-head');
+  const known = state.byId.has(chat.id);
+  const title = el(known ? 'button' : 'span', 'day-chat-title', chat.title);
+  if (known) {
+    title.type = 'button';
+    title.title = t('home.openChat');
+    title.onclick = () => openSession(chat.id);
+  } else {
+    title.title = t('home.promptsOnlyHint');
+  }
+  head.append(title);
+  if (chat.prompts.length) head.append(el('span', 'day-chat-time', `${clockOf(chat.prompts[0][0])}–${clockOf(chat.prompts[chat.prompts.length - 1][0])}`));
+  item.append(head);
+
+  const meta = el('div', 'day-chat-meta');
+  if (chat.cwd_label) meta.append(el('span', 'day-chat-folder', chat.cwd_label));
+  if (chat.cost) meta.append(el('span', '', `≈ ${money(chat.cost)}`));
+  if (!known) meta.append(el('span', 'day-chat-flag', t('home.promptsOnly')));
+  for (const [key, url] of chat.refs.tickets.slice(0, 4)) meta.append(refChip(key, url, { cls: 'is-ticket' }));
+  for (const url of chat.refs.mrs.slice(0, 3)) meta.append(refChip(`!${mrIid(url)}`, url));
+  item.append(meta);
+  if (chat.note) item.append(el('p', 'day-chat-note', chat.note));
+
+  if (chat.prompts.length) {
+    const key = `${day} ${chat.id}`;
+    const details = el('details', 'day-prompts');
+    details.open = j.open.has(key);
+    details.ontoggle = () => (details.open ? j.open.add(key) : j.open.delete(key));
+    details.append(el('summary', '', t('home.showPrompts', { n: chat.prompts.length })));
+    const list = el('ol');
+    for (const [when, text] of chat.prompts) {
+      const row = el('li');
+      row.append(el('time', '', clockOf(when)), el('span', '', text));
+      list.append(row);
+    }
+    details.append(list);
+    item.append(details);
+  } else {
+    item.append(el('p', 'home-note', t('home.workedOn')));
+  }
+  return item;
+}
+
+// ---- keeping the chats: the CLI's cleanupPeriodDays --------------------------------------------
+
+async function checkRetention() {
+  if (!feature('keepChats')) return;  // CLIDA keeps no chats then: nothing to offer
+  let data;
+  try {
+    data = await api('GET', '/api/retention');
+  } catch {
+    return;  // a server from before this
+  }
+  const box = $('#retention');
+  box.hidden = !data.warn || store.get('retentionDismissed', false) || !feature('keepChats');  // off meanwhile
+  if (box.hidden) return;
+  const set = el('button', 'btn primary', t('retention.set'));
+  set.onclick = async () => {
+    try {
+      await api('PUT', '/api/retention', { days: 3650 });
+      box.hidden = true;
+      toast(t('retention.done'));
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  const later = el('button', 'btn', t('retention.dismiss'));
+  later.onclick = () => {
+    store.set('retentionDismissed', true);
+    box.hidden = true;
+  };
+  box.replaceChildren(el('p', '', t('retention.text', { days: data.days || 30 })), set, later);
 }
 
 // ---- wiring -------------------------------------------------------------------------------
@@ -4746,9 +6604,13 @@ function wire() {
   document.addEventListener('click', (ev) => {
     const action = ev.target.closest('[data-action]')?.dataset.action;
     if (action === 'toggle-sidebar') setCollapsed(!$('#app').classList.contains('collapsed'));
+    else if (action === 'home') goHome();
     else if (action === 'new-chat') openNewDialog();
     else if (action === 'new-folder' && ev.detail < 2) newFolder();  // a double click makes one folder
+    else if (action === 'sort-chats') sortChats();
     else if (action === 'settings') openSettings();
+    else if (action === 'merge-requests') openMrPage();
+    else if (action === 'worktrees') openWtPage();
     else if (action === 'close-dialog') ev.target.closest('dialog')?.close();
   });
   $('#new-form').addEventListener('submit', submitNewChat);
@@ -4921,11 +6783,15 @@ function wire() {
     ev.stopPropagation();
   }, true);
 
-  let pending = 0;
-  new ResizeObserver(() => {
-    cancelAnimationFrame(pending);
-    pending = requestAnimationFrame(() => fitTab(activeTab()));
-  }).observe($('#views'));
+  // The working state opened over the terminal goes away with a click anywhere else, into the
+  // terminal as well (the click still reaches it); in the history it stays open until closed.
+  document.addEventListener('pointerdown', (ev) => {
+    const tab = activeTab();
+    if (!tab?.root.classList.contains('term-shown') || !tab.memoryBar.classList.contains('open')) return;
+    if (tab.memoryBar.contains(ev.target)) return;
+    store.set('memoryOpen', false);
+    for (const other of state.tabs) renderMemory(other);
+  }, true);
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
@@ -4954,8 +6820,9 @@ async function start() {
     $('.sidebar').inert = true;
   }
   setHistoryWidth(store.get('historyWidth', HISTORY_WIDTH.start));
-  await loadSettings();
+  await reloadSettings();
   await loadKeys();
+  checkRetention();
   translatePage();  // with the user's shortcuts in titles and on the start page
   await refreshSessions();
   const wanted = store.get('active', null);  // read first: addTab saves the tabs, and the active one with them
@@ -4975,7 +6842,7 @@ async function start() {
     openSession(linked);
   } else if (findTab(wanted)) activate(wanted);
   else if (wantedSid && findTab(wantedSid)) activate(wantedSid);
-  else if (state.tabs.length) activate(state.tabs[0].id);
+  else if (state.tabs.length && wanted !== null) activate(state.tabs[0].id);  // null: the start page was shown
   paint();
   askNotifyPermission();
   everyTwoSeconds(() => {

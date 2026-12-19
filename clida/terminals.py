@@ -2,9 +2,11 @@
 
 import collections
 import fcntl
+import json
 import os
 import sys
 import pty
+import re
 import signal
 import struct
 import termios
@@ -18,6 +20,12 @@ SCROLLBACK_BYTES = 2 * 1024 * 1024
 UPLOADS = STATE_DIR / "uploads"  # files dropped into a session, one folder per session
 VIEWER_BACKLOG_BYTES = 8 * 1024 * 1024  # a tab further behind than this is dropped and reconnects
 EXITED_TTL = 600  # seconds an exited terminal waits for a tab that has not seen its end yet
+DRAFT_UNKNOWN = 1 << 20  # a draft of a length the keys do not tell (from the history, or a stash put back)
+# One key or report a terminal sends: CSI, SS3, a whole string (OSC, DCS, APC, PM, SOS, up to BEL or
+# ST: how the window's terminal answers the CLI's queries, as the color OSC 11 asks for at start),
+# or ESC and one character (Alt with a key: ESC P alone is Alt+Shift+P, no string).
+_ESCAPE = re.compile(r"\x1b(?:\[[0-9;?<>=]*[ -/]*[@-~]|O.|[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)|.)?", re.S)
+_PASTE_START, _PASTE_END = "\x1b[200~", "\x1b[201~"
 
 # Variables that would make the child think it runs inside this server's own Claude session.
 _INHERITED_SESSION_VARS = {
@@ -33,6 +41,19 @@ def child_env() -> dict:
     env.update(TERM="xterm-256color", COLORTERM="truecolor")
     env.setdefault("LANG", "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8")  # macOS has no C.UTF-8
     return env
+
+
+def merge_settings(base: dict, more: dict) -> dict:
+    """base with more's keys in it: objects merged, lists joined, anything else from more."""
+    out = dict(base)
+    for key, value in more.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = merge_settings(out[key], value)
+        elif isinstance(value, list) and isinstance(out.get(key), list):
+            out[key] = out[key] + value
+        else:
+            out[key] = value
+    return out
 
 
 class _Viewer:
@@ -100,7 +121,13 @@ class Terminal:
         # old chat must still open (and resume) on its own.
         self.id = str(uuid.uuid4())   # key for tabs and websockets
         self.session_id = session_id  # follows /clear and /resume inside the CLI
-        self.uploads = uploads        # the folder passed with --add-dir
+        self.uploads = uploads        # the folder the CLI gets as a working directory, for dropped files
+        self.argv = argv              # what the CLI was started with
+        self.draft = 0                # characters the user may have left in the CLI's input (see typed)
+        self.stashed = False          # whether they put a draft aside, which the CLI puts back after a prompt
+        # Keys from the window, and text CLIDA sends (Desk.send_prompt), one at a time: a key between
+        # the check for a draft and the Enter that sends would go with it.
+        self.input_lock = threading.RLock()
         self.cwd = cwd
         self.started = time.time()
         self.last_output = 0.0
@@ -186,6 +213,59 @@ class Terminal:
         if viewer:
             viewer.close()
 
+    def typed(self, data: bytes, waiting: bool = False):
+        """Write keys from the user's window, noting first whether they may leave a draft in the CLI's
+        input or one put aside (chat:stash, Ctrl+S; the CLI puts it back after the next prompt): text
+        CLIDA sends on its own (review comments) would be added to it, and go with it
+        (see Desk.send_prompt). Where the keys do not tell (Ctrl+U, a picker), it counts as a draft;
+        Enter ends one. While the CLI waits for an answer (a permission prompt), keys answer that."""
+        with self.input_lock:
+            if not waiting:
+                try:
+                    self._note_keys(data.decode("utf-8", "replace"))
+                except Exception:  # the keys go to the CLI in any case; what they left is not known
+                    self.draft = max(self.draft, DRAFT_UNKNOWN)
+            self.write(data)
+
+    def _note_keys(self, text: str):
+        at = 0
+        while at < len(text):
+            if text.startswith(_PASTE_START, at):
+                end = text.find(_PASTE_END, at)
+                self.draft += len(text[at + len(_PASTE_START):end if end >= 0 else len(text)])
+                at = len(text) if end < 0 else end + len(_PASTE_END)
+                continue
+            if text.startswith("\x1b\r", at):  # Esc+Enter: a new line in the input
+                self.draft += 1
+                at += 2
+                continue
+            if text[at] == "\x1b":
+                key = _ESCAPE.match(text, at).group(0)
+                if key in ("\x1b[A", "\x1bOA", "\x1b[B", "\x1bOB") and not self.draft:
+                    self.draft = DRAFT_UNKNOWN  # up or down in an empty input: a prompt from the history
+                elif key == "\x1b[3~":  # Delete
+                    self.draft = max(0, self.draft - 1)
+                at += len(key)
+                continue
+            key = text[at]
+            if key == "\r":
+                if self.draft:  # sent, or queued while Claude works
+                    self.draft = 0
+                    if self.stashed:
+                        self.stashed, self.draft = False, DRAFT_UNKNOWN
+            elif key in "\x7f\x08":  # Backspace
+                self.draft = max(0, self.draft - 1)
+            elif key == "\x03":  # Ctrl+C empties the input
+                self.draft = 0
+            elif key == "\x13":  # chat:stash: puts the draft aside, or one put aside back
+                if self.draft:
+                    self.stashed, self.draft = True, 0
+                elif self.stashed:
+                    self.stashed, self.draft = False, DRAFT_UNKNOWN
+            elif key == "\n" or key >= " ":  # Ctrl+J is a new line; the rest is text
+                self.draft += 1
+            at += 1
+
     def write(self, data: bytes):
         if not self.alive:
             return
@@ -236,8 +316,10 @@ class Terminals:
         self._lock = threading.Lock()
         self._by_id = {}
 
-    def start(self, cwd: str, resume: str = None, name: str = None, session_id: str = None) -> Terminal:
-        """Run the CLI in cwd: resuming a chat, or a new one (under session_id, if given)."""
+    def start(self, cwd: str, resume: str = None, name: str = None, session_id: str = None, extra=None) -> Terminal:
+        """Run the CLI in cwd: resuming a chat, or a new one (under session_id, if given).
+        extra(session_id) gives more arguments and settings for a CLI that starts now, as
+        (args, settings) (see memory.cli_args): the CLI takes one --settings only."""
         with self._lock:
             if resume:
                 for current in self._by_id.values():
@@ -248,10 +330,17 @@ class Terminals:
             else:
                 session_id = session_id or str(uuid.uuid4())
                 argv = ["--session-id", session_id] + (["--name", name] if name else [])
-            # The CLI only reads pasted file paths inside its directories; this one gets the uploads.
+            # Claude reads dropped files without asking only inside its working directories, so the
+            # uploads folder is one. Not by --add-dir: the CLI asks for each new session whether to
+            # trust a folder added so (2.1.352: "Adding a new directory"); from --settings it does not.
             uploads = UPLOADS / session_id
             uploads.mkdir(mode=0o700, parents=True, exist_ok=True)
-            argv += ["--add-dir", str(uploads)]
+            settings = {"permissions": {"additionalDirectories": [str(uploads)]}}
+            if extra:
+                more, more_settings = extra(session_id)
+                argv += more
+                settings = merge_settings(settings, more_settings)
+            argv += ["--settings", json.dumps(settings, ensure_ascii=False, separators=(",", ":"))]
             term = Terminal(self.claude, cwd, session_id, argv, uploads)
             self._by_id[term.id] = term
             return term
