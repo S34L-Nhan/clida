@@ -6,7 +6,8 @@ install builds what voice input needs, on this machine, into ~/.clida/voice:
    Mac with Metal), together with CLIDA's worker (native/worker.cpp);
 2. the model the settings name (or --model) and the VAD model, from Hugging Face at a fixed revision,
    checked by SHA-256;
-3. the host bridge for the platform the window runs on (launch.py; Windows so far).
+3. the host bridge for the platform the window runs on (launch.py; Windows so far, compiled in WSL with
+   MinGW-w64).
 Nothing of it goes into the repository or a package: each machine fetches its own (see
 THIRD_PARTY_NOTICES.md). Running it again only does what is missing or changed.
 """
@@ -38,17 +39,19 @@ def say(text: str = ""):
     print(text, flush=True)
 
 
-def missing_tools() -> list:
+def missing_tools(bridge: bool) -> list:
     out = [tool for tool in ("git", "cmake") if not shutil.which(tool)]
     if not any(shutil.which(c) for c in COMPILERS):
         out.append("c++")
+    if bridge and launch.supported() and not launch.compiler():
+        out.append("mingw-w64")  # builds the Windows bridge in WSL
     return out
 
 
 def tools_hint(missing: list) -> str:
     if sys.platform == "darwin":
         return "xcode-select --install   # git, clang\n  brew install cmake"
-    packages = {"git": "git", "cmake": "cmake", "c++": "g++"}
+    packages = {"git": "git", "cmake": "cmake", "c++": "g++", "mingw-w64": "mingw-w64"}
     return "sudo apt install " + " ".join(packages[tool] for tool in missing)
 
 
@@ -140,7 +143,7 @@ def download(url: str, path, sha: str, size: int):
 
 def install(model: str, bridge: bool) -> int:
     say("CLIDA voice input: install")
-    missing = missing_tools()
+    missing = missing_tools(bridge)
     if missing:
         say(f"Missing: {', '.join(missing)}. Install with:\n  {tools_hint(missing)}")
         return 1

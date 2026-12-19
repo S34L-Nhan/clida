@@ -37,7 +37,8 @@ Usage: clida [open|start|stop|restart|status|update|dev|main|serve|url|shortcut|
   url      print a one-time login URL (valid 60 s), e.g. for another browser
   shortcut create or update the CLIDA shortcut (WSL: Windows desktop, macOS: ~/Applications)
   voice    voice input: "clida voice install" builds whisper.cpp and the host bridge and fetches
-           the model (needs git, cmake, a C++ compiler); "clida voice status" shows what is there
+           the model (needs git, cmake, a C++ compiler; on WSL mingw-w64 for the bridge);
+           "clida voice status" shows what is there
 EOF
 }
 

@@ -23,7 +23,7 @@ Fetched and built on the machine that uses it, at fixed versions; nothing of it 
 
 whisper.cpp is built without its optional parts (no FFmpeg, no SDL, no curl, no CUDA). `clida-whisper` contains whisper.cpp and ggml, and uses the system's C and C++ runtime and OpenMP (`libgomp`: GPL-3.0 with the GCC Runtime Library Exception, which allows that). Each download is checked against its SHA-256 (`clida/voice/engine.py`), the source against its commit (`clida/voice/install.py`).
 
-The Windows bridge (`bridge/windows`) uses only the .NET Framework that comes with Windows; the macOS bridge, when it comes, only Apple's frameworks.
+The Windows bridge (`bridge/windows`) is CLIDA's own C, using only Windows' libraries (WinHTTP, winmm, user32, shell32, gdi32, advapi32). `clida voice install` compiles it with the MinGW-w64 cross-compiler of the machine (`apt install mingw-w64`), statically: the `.exe` then holds parts of the MinGW-w64 runtime (ZPL-2.1, public domain, and the permissive licenses of gdtoa and a few other files; see `/usr/share/doc/mingw-w64-common/copyright`) and parts of GCC's runtime (`libgcc`: GPL-3.0 with the GCC Runtime Library Exception, which allows that). The macOS bridge, when it comes, uses only Apple's frameworks.
 
 ## Looked at, not used
 

@@ -14,20 +14,24 @@ CLIDA's server runs in WSL (or natively on a Mac), its window in the browser on 
 
 ## The Windows bridge
 
-C# 5 for the .NET Framework 4.8, which every Windows 10 and 11 has: no SDK, no runtime to install, no third-party code. `clida voice install` copies the sources to `%LOCALAPPDATA%\clida\voice-bridge\src` and compiles them there with the framework's own `csc.exe` into `clida-voice.exe` (`clida/voice/launch.py`). No binary is kept in the repository.
+C11 and the Win32 API only: no runtime to install, no third-party code. `clida voice install` compiles it in WSL with MinGW-w64 (`sudo apt install mingw-w64`), statically, into one `clida-voice.exe` without DLLs in `%LOCALAPPDATA%\clida\voice-bridge` (`clida/voice/launch.py`). No binary is kept in the repository.
 
 | File | What it does |
 |---|---|
-| `Program.cs` | Entry point (one instance at a time), the bridge's logic between server, hotkey and microphone, and `--selftest` |
-| `Protocol.cs` | Messages, audio frames, the hotkey's rules (the same as `clida/voice/protocol.py`) |
-| `Link.cs` | The WebSocket: hello, pings, connecting again, giving up |
-| `Hotkey.cs` | `RegisterHotKey` on a message-only window; letting go noticed with `GetAsyncKeyState` for that one key, only while held |
-| `Microphone.cs` | `waveIn` at 16 kHz, 16 bits, mono, buffers of 100 ms, open only while recording; the privacy setting checked first |
-| `Tray.cs` | The notification area icon (grey: not connected, green: ready, red: recording, amber: a problem), its menu, and bringing CLIDA's window to the front |
+| `main.c` | Entry point (one instance at a time), the bridge's logic between server, hotkey and microphone, and `--selftest` |
+| `link.c` | The WebSocket over WinHTTP (no proxy: localhost must not go through a company proxy; at most a few seconds for the upgrade, since WSL's relay may take a connection to a port it does not know yet and never answer): hello, pings, connecting again, giving up |
+| `mic.c` | `waveIn` at 16 kHz, 16 bits, mono, buffers of 100 ms, open only while recording; the privacy setting checked first |
+| `tray.c` | The notification area icon, drawn in code (grey: not connected, green: ready, red: recording, amber: a problem), its menu, and bringing CLIDA's window to the front |
+| `json.c` | A small JSON reader and writer, bounds-checked |
+| `protocol.c` | Messages, audio frames, the hotkey's rules (the same as `clida/voice/protocol.py`), the self-test |
 
-The server starts it with `Start-Process`, the URL and token in its environment by way of `WSLENV`. It ends on the server's `bye`, when the server refuses it, when another bridge takes over, after ten minutes without reaching the server, or from its icon's menu.
+The hotkey is `RegisterHotKey` on the bridge's hidden window; letting go is noticed with `GetAsyncKeyState` for that one key, only while it is held. `json.c` and `protocol.c` are portable: `tests/test_voice_platform.py` builds them on Linux with the address and undefined-behaviour sanitizers, runs the self-test and feeds them broken messages.
 
-To build it by hand (from WSL): `clida voice install` builds everything; to test it, `clida-voice.exe --selftest <path to messages.json> <result file>` checks it against the examples, and `tests/test_voice_platform.py` runs that and a session with a real server.
+It keeps a log next to itself, `bridge.log` (new at each start, at most 256 KB): its connections, the hotkey and the microphone, never audio, text or the token.
+
+The server starts the bridge with `Start-Process`, the URL and token in its environment by way of `WSLENV`. It ends on the server's `bye`, when the server refuses it, when another bridge takes over, after ten minutes without reaching the server, or from its icon's menu.
+
+`clida voice install` builds it; `clida-voice.exe --selftest <path to messages.json> <result file>` checks it against the examples, and `tests/test_voice_platform.py` runs that and a session with a real server.
 
 ## Adding a bridge
 

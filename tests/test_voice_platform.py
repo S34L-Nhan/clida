@@ -1,12 +1,14 @@
 """Platform code only in the bridges: the core of voice input imports none (it is the same on every
-platform). And the Windows bridge itself, where it can run (WSL, once built; or CLIDA_TEST_BRIDGE_EXE
-naming one): its self-test against the shared examples, and a session with a real server. Recording
-from the real microphone only with CLIDA_TEST_MIC=1 (it opens the microphone for a second; the
-audio goes to a stand-in engine that only counts it)."""
+platform). The Windows bridge's portable C (its JSON reader and the protocol), built here with the
+address and undefined-behaviour sanitizers, against the shared examples and fed broken messages. And
+the Windows bridge itself, where it can run (WSL, once built; or CLIDA_TEST_BRIDGE_EXE naming one):
+its self-test, and a session with a real server. Recording from the real microphone only with
+CLIDA_TEST_MIC=1 (it opens the microphone for a second; the audio goes to a stand-in engine that only
+counts it)."""
 
 import ast
-import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -69,8 +71,42 @@ class Core(unittest.TestCase):
 
     def test_bridges_are_apart(self):
         # The bridges' own code lives in bridge/<platform>, never in the server's package.
-        self.assertTrue((ROOT / "bridge" / "windows" / "Program.cs").exists())
-        self.assertEqual(list(VOICE.rglob("*.cs")) + list(VOICE.rglob("*.swift")), [])
+        self.assertTrue((ROOT / "bridge" / "windows" / "main.c").exists())
+        self.assertEqual(list(VOICE.rglob("*.c")) + list(VOICE.rglob("*.swift")), [])
+
+    def test_portable_parts_have_no_windows(self):
+        # json.c and protocol.c build anywhere, so the sanitizers below can check them.
+        for name in ("json.c", "json.h", "protocol.c", "protocol.h"):
+            source = (ROOT / "bridge" / "windows" / name).read_text()
+            self.assertNotIn("windows.h", source, name)
+
+
+CC = shutil.which("gcc") or shutil.which("cc")
+
+
+@unittest.skipUnless(CC, "a C compiler builds the bridge's portable parts")
+class BridgeCode(unittest.TestCase):
+    """The Windows bridge reads what comes over the network in C: its reader under the sanitizers."""
+
+    def test_selftest_and_broken_messages(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        binary = os.path.join(folder, "harness")
+        windows = ROOT / "bridge" / "windows"
+        built = subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
+                                "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{windows}",
+                                str(windows / "json.c"), str(windows / "protocol.c"),
+                                str(ROOT / "tests" / "voice_bridge_harness.c"), "-o", binary, "-lm"],
+                               capture_output=True, text=True, timeout=300)
+        if built.returncode and "sanitize" in built.stderr:
+            self.skipTest("this compiler has no sanitizers")
+        self.assertEqual(built.returncode, 0, built.stderr)
+        done = subprocess.run([binary, str(ROOT / "bridge" / "fixtures" / "messages.json"), "20000"],
+                              capture_output=True, text=True, timeout=300)
+        self.assertEqual(done.returncode, 0, done.stdout[-3000:] + done.stderr[-3000:])
+        self.assertIn("PASSED", done.stdout)
+        self.assertIn("fuzzed 20000 inputs", done.stdout)
+        self.assertNotIn("FAIL ", done.stdout)
 
 
 def bridge_exe():

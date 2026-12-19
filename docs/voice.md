@@ -8,7 +8,7 @@ Off by default, and experimental. Windows (CLIDA on WSL) only, so far.
 
 ## Setting it up
 
-1. The tools to build whisper.cpp, once: `sudo apt install cmake g++ git` (on a Mac: `xcode-select --install` and `brew install cmake`).
+1. The tools to build whisper.cpp and the bridge, once: `sudo apt install cmake g++ git mingw-w64` (on a Mac: `xcode-select --install` and `brew install cmake`).
 2. `clida voice install`. It fetches whisper.cpp at a fixed version and builds it for this machine's CPU, downloads the model the settings name (`small` at first, 190 MB) and the voice detection model (1 MB), and builds the Windows bridge. A few minutes; running it again only does what is missing. `clida voice install --model turbo` fetches another model; `clida voice status` shows what is there.
 3. In CLIDA: *Settings › Features › Spracheingabe* (voice input) on. The bridge starts by itself, and its microphone icon appears in the notification area: green when it is ready.
 
@@ -74,6 +74,7 @@ The model stays loaded while it is used and goes after 30 minutes without a dict
 | *Nur Stille aufgenommen* | The microphone is muted, or another one is the default: choose it in the settings |
 | *Windows verweigert den Zugriff aufs Mikrofon* | Windows' privacy settings, see above |
 | Whisper does not start | `~/.clida/voice/worker.log` says why |
+| The bridge's icon stays grey | Its log says why: `%LOCALAPPDATA%\clida\voice-bridge\bridge.log` (connections, hotkey, microphone; never audio or text) |
 
 ## How it is built
 

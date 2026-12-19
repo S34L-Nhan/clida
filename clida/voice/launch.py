@@ -1,8 +1,8 @@
 """Builds and starts the host bridge on the machine the window runs on.
 
-On WSL that is the Windows bridge (bridge/windows): C# for the .NET Framework 4.8 every Windows 10
-and 11 has, compiled from source by the framework's own csc.exe into %LOCALAPPDATA%\\clida\\voice-bridge,
-and started with Start-Process. Its token goes along in the environment (WSLENV), never on a command
+On WSL that is the Windows bridge (bridge/windows): C, Win32 only, compiled in WSL with MinGW-w64
+(statically, one .exe without DLLs) into %LOCALAPPDATA%\\clida\\voice-bridge, and started with
+Start-Process. Its token goes along in the environment (WSLENV), never on a command
 line or the Windows disk. On macOS there is no bridge yet (bridge/macos/README.md).
 
 This module and install.py are the only places in clida/voice that know a platform; the core, the
@@ -12,6 +12,7 @@ protocol and the endpoint do not (tests/test_voice_platform.py).
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -23,8 +24,9 @@ from . import bridge
 
 SOURCES = ROOT / "bridge" / "windows"
 EXE = "clida-voice.exe"
-CSC = Path("/mnt/c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
-REFERENCES = ("System.Web.Extensions.dll", "System.Windows.Forms.dll", "System.Drawing.dll")
+CC = "x86_64-w64-mingw32-gcc"  # Debian and Ubuntu: apt install mingw-w64
+CFLAGS = ("-std=c11", "-O2", "-Wall", "-Wextra", "-municode", "-mwindows", "-static", "-s")
+LIBS = ("-lwinhttp", "-lwinmm", "-lshell32", "-lgdi32", "-luser32", "-ladvapi32", "-lm")
 RETRY = 20  # seconds between two starts, so a bridge that cannot connect is not started again and again
 
 
@@ -70,30 +72,31 @@ def stop_running():
     time.sleep(0.5)
 
 
+def compiler():
+    return shutil.which(CC)
+
+
 def build(say=print):
-    """Compile bridge/windows/*.cs into %LOCALAPPDATA%\\clida\\voice-bridge\\clida-voice.exe.
-    Raises OSError with csc's messages."""
-    if not CSC.exists():
-        raise OSError(f"{CSC} not found (.NET Framework 4.8)")
+    """Compile bridge/windows/*.c into %LOCALAPPDATA%\\clida\\voice-bridge\\clida-voice.exe.
+    Raises OSError with the compiler's messages."""
+    cc = compiler()
+    if not cc:
+        raise OSError(f"{CC} not found: sudo apt install mingw-w64")
     home = windows_home()
-    src = home / "src"
-    shutil.rmtree(src, ignore_errors=True)
-    src.mkdir(parents=True)
-    for file in sorted(SOURCES.glob("*.cs")):
-        shutil.copy2(file, src / file.name)
-    out = home / (EXE + ".new")
-    argv = [str(CSC), "/nologo", "/target:winexe", "/optimize+", "/codepage:65001",
-            f"/out:{_wslpath('-w', str(out))}", *(f"/r:{ref}" for ref in REFERENCES),
-            _wslpath("-w", str(src)) + "\\*.cs"]
-    say("  csc " + " ".join(argv[1:4]) + " …")
-    done = subprocess.run(argv, cwd="/mnt/c", stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
-    text = done.stdout.decode("utf-8", "replace") + done.stderr.decode("utf-8", "replace")
-    if done.returncode != 0 or not out.is_file():
-        raise OSError("csc failed:\n" + text.strip())
-    target = home / EXE
-    if target.exists():
-        stop_running()
-    os.replace(out, target)
+    home.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / EXE
+        argv = [cc, *CFLAGS, "-o", str(out), *sorted(str(p) for p in SOURCES.glob("*.c")), *LIBS]
+        say(f"  {CC} … {EXE}")
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        if done.returncode != 0 or not out.is_file():
+            raise OSError("compiling the bridge failed:\n" + (done.stdout + done.stderr).strip()[-4000:])
+        target = home / EXE
+        if target.exists():
+            stop_running()
+        fresh = home / (EXE + ".new")
+        shutil.copyfile(out, fresh)
+        os.replace(fresh, target)
     return target
 
 
