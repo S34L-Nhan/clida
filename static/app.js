@@ -23,6 +23,8 @@ const ICONS = {
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   folderPlus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v5M9.5 13h5"/></svg>',
   chevronRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+  chevronLeft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V20h12V9.5"/><rect x="9.5" y="13" width="5" height="4.5" rx="0.6"/></svg>',
   chevronDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
   archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>',
@@ -66,6 +68,8 @@ function dates() {
     short: new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }),
     clock: new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' }),
     day: new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric' }),
+    long: new Intl.DateTimeFormat(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+    weekday: new Intl.DateTimeFormat(locale(), { weekday: 'short' }),
   };
   return DATE_FORMATS[locale()];
 }
@@ -358,6 +362,7 @@ async function refreshSessions() {
   if (!state.renaming && !state.dragging) renderSidebar();
   paint();
   if (finished) afterTurn();
+  if (homeShown()) loadJournal({ quiet: true });  // today goes on
 }
 
 // Change sidebar data on the server. Loads that are still on the way carry the old state,
@@ -1498,7 +1503,11 @@ function paint() {
   renderTabs();
   paintSidebar();
   for (const tab of state.tabs) paintView(tab);
-  $('#empty').hidden = state.tabs.length > 0;
+  // The start page whenever no tab is shown; loaded each time it comes up.
+  const home = !activeTab();
+  const coming = home && $('#home').hidden;
+  $('#home').hidden = !home;
+  if (coming) loadJournal();
   const today = $('#cost-today');
   today.hidden = !state.costToday;
   if (state.costToday) {
@@ -4288,6 +4297,7 @@ function applyLanguage(lang) {
   }
   if (!state.renaming) renderSidebar();
   paint();
+  if (homeShown()) renderHome();
   refreshSessions();
 }
 
@@ -5884,6 +5894,447 @@ async function removeWorktrees() {
   loadWorktrees();
 }
 
+// ---- start page: what was done with Claude on which day (clida/journal.py) ----------------------
+// Shown while no tab is active: after the last tab is closed, or with a click on "CLIDA". A calendar
+// of a month (each day shaded by its prompts), the month's figures, and the chats of the day picked,
+// for the daily standup; on request Claude sums the day up.
+
+const isoDay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const dateOf = (iso) => new Date(`${iso}T00:00:00`);  // local midnight
+const homeShown = () => !$('#home').hidden;
+const journal = () => (state.journal ||= { month: null, day: null, monthData: null, dayData: null, open: new Set(),
+  summing: null, summaryError: null, seq: 0 });
+
+function goHome() {
+  state.active = null;
+  for (const tab of state.tabs) tab.root.classList.remove('active');
+  saveTabs();
+  paint();
+}
+
+// quiet: a refresh of what is shown (every 20 s); renders only what changed.
+async function loadJournal({ quiet = false } = {}) {
+  const j = journal();
+  const today = isoDay(new Date());
+  // The page opens on the last day worked before today, what the daily asks about; so again on a
+  // new day, as the window stays open for days.
+  const fresh = !j.day || (!quiet && j.openedOn !== today);
+  if (fresh) {
+    j.day = null;
+    j.month = today.slice(0, 7);
+    j.openedOn = today;
+  }
+  if (!quiet) renderHome();
+  await loadMonth({ quiet });
+  if (fresh) {
+    j.day = j.monthData?.previous || today;
+    if (j.day.slice(0, 7) !== j.month) {
+      j.month = j.day.slice(0, 7);
+      await loadMonth();
+    } else {
+      renderCalendar();
+    }
+  }
+  await loadDay({ quiet });
+}
+
+async function loadMonth({ quiet = false } = {}) {
+  const j = journal();
+  const month = j.month;
+  try {
+    const data = await api('GET', `/api/journal/month?m=${month}`);
+    if (j.month !== month) return;  // another month was picked meanwhile
+    const same = quiet && JSON.stringify(data) === JSON.stringify(j.monthData);
+    j.monthData = data;
+    j.monthError = null;
+    if (same) return;
+  } catch (e) {
+    if (j.month !== month) return;
+    j.monthError = e.message;
+  }
+  renderCalendar();
+  renderStats();
+}
+
+async function loadDay({ quiet = false } = {}) {
+  const j = journal();
+  const day = j.day;
+  const seq = ++j.seq;
+  if (!quiet) {
+    j.dayData = j.dayData?.day === day ? j.dayData : null;
+    renderDay();
+  }
+  try {
+    const data = await api('GET', `/api/journal/day?d=${day}`);
+    if (seq !== j.seq) return;
+    const same = quiet && JSON.stringify(data) === JSON.stringify(j.dayData);
+    j.dayData = data;
+    j.dayError = null;
+    if (same) return;
+  } catch (e) {
+    if (seq !== j.seq) return;
+    j.dayError = e.message;
+  }
+  renderDay();
+}
+
+function pickDay(iso) {
+  const j = journal();
+  j.day = iso;
+  if (iso.slice(0, 7) !== j.month) {
+    j.month = iso.slice(0, 7);
+    j.monthData = null;
+    renderStats();
+    loadMonth();
+  }
+  renderCalendar();
+  loadDay();
+}
+
+function shiftMonth(step) {
+  const j = journal();
+  const [y, m] = j.month.split('-').map(Number);
+  j.month = isoDay(new Date(y, m - 1 + step, 1)).slice(0, 7);
+  renderCalendar();
+  renderStats();
+  loadMonth();
+}
+
+function renderHome() {
+  renderCalendar();
+  renderStats();
+  renderDay();
+}
+
+function homeButton(name, label, onclick) {
+  const button = el('button', 'icon-btn');
+  button.type = 'button';
+  button.append(icon(name));
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.onclick = onclick;
+  return button;
+}
+
+// 0 for a day without chats, else 1-4 by its prompts, on a log scale: one long day would leave all
+// others in the palest step.
+function dayLevel(info, max) {
+  if (!info) return 0;
+  if (!info.prompts) return 1;
+  return 1 + Math.min(3, Math.floor((4 * Math.log1p(info.prompts)) / Math.log1p(max) - 1e-9));
+}
+
+function dayFigures(info) {
+  if (!info) return t('home.noChats');
+  const parts = [t('home.promptsN', { n: info.prompts }), t('home.chatsN', { n: info.chats })];
+  if (info.cost) parts.push(`≈ ${money(info.cost)}`);
+  return parts.join(' · ');
+}
+
+function renderCalendar() {
+  const j = journal();
+  const box = $('#home-cal');
+  if (!j.month) return;
+  const data = j.monthData?.month === j.month ? j.monthData : null;
+  const [y, m] = j.month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const today = isoDay(new Date());
+
+  const head = el('div', 'cal-head');
+  const prev = homeButton('chevronLeft', t('home.prevMonth'), () => shiftMonth(-1));
+  prev.disabled = !!data?.first && j.month <= data.first.slice(0, 7);
+  const next = homeButton('chevronRight', t('home.nextMonth'), () => shiftMonth(1));
+  next.disabled = j.month >= today.slice(0, 7);
+  head.append(prev, el('h2', 'cal-title', dates().month.format(first)), next);
+
+  const grid = el('div', 'cal-grid');
+  for (let i = 0; i < 7; i++) grid.append(el('span', 'cal-wd', dates().weekday.format(new Date(2024, 0, 1 + i))));  // a Monday
+  for (let i = 0; i < (first.getDay() + 6) % 7; i++) grid.append(el('span', 'cal-pad'));
+  const days = data?.days || {};
+  const max = Math.max(1, ...Object.values(days).map((d) => d.prompts));
+  for (let d = 1, n = new Date(y, m, 0).getDate(); d <= n; d++) {
+    const iso = `${j.month}-${String(d).padStart(2, '0')}`;
+    const info = days[iso];
+    const cell = el('button', 'cal-day', String(d));
+    cell.type = 'button';
+    cell.dataset.level = String(dayLevel(info, max));
+    cell.classList.toggle('today', iso === today);
+    cell.classList.toggle('picked', iso === j.day);
+    cell.setAttribute('aria-pressed', String(iso === j.day));
+    cell.disabled = iso > today;
+    cell.title = `${dates().long.format(dateOf(iso))}\n${data ? dayFigures(info) : t('home.loading')}`;
+    cell.onclick = () => pickDay(iso);
+    grid.append(cell);
+  }
+
+  const legend = el('div', 'cal-legend');
+  legend.title = t('home.legendHint');
+  legend.append(el('span', '', t('home.less')));
+  for (let level = 0; level <= 4; level++) {
+    const swatch = el('span', 'cal-swatch');
+    swatch.dataset.level = String(level);
+    legend.append(swatch);
+  }
+  legend.append(el('span', '', t('home.more')));
+  box.replaceChildren(head, grid, legend);
+}
+
+function renderStats() {
+  const j = journal();
+  const box = $('#home-stats');
+  if (!j.month) return;
+  const data = j.monthData?.month === j.month ? j.monthData : null;
+  const [y, m] = j.month.split('-').map(Number);
+  const head = el('h2', 'home-card-title', t('home.monthFigures', { month: dates().month.format(new Date(y, m - 1, 1)) }));
+  if (!data) {
+    box.replaceChildren(head, el('p', 'home-note', j.monthError || t('home.loading')));
+    return;
+  }
+  if (!data.totals.days) {
+    box.replaceChildren(head, el('p', 'home-note', t('home.monthEmpty')));
+    return;
+  }
+  const kpis = el('div', 'home-kpis');
+  for (const [value, label] of [
+    [String(data.totals.days), t('home.kpiDays')],
+    [String(data.totals.chats), t('home.kpiChats')],
+    [count(data.totals.prompts), t('home.kpiPrompts')],
+    [`≈ ${money(data.totals.cost)}`, t('home.kpiCost')],
+  ]) {
+    const tile = el('div', 'home-kpi');
+    tile.append(el('strong', '', value), el('span', '', label));
+    kpis.append(tile);
+  }
+  const parts = [head, kpis];
+
+  if (data.projects.length) {
+    const list = el('div', 'home-bars');
+    const top = Math.max(...data.projects.map((p) => p.prompts), 1);
+    for (const project of data.projects) {
+      const row = el('div', 'home-bar');
+      row.title = `${project.label}\n${t('home.promptsN', { n: project.prompts })} · ${t('home.chatsN', { n: project.chats })}`;
+      const track = el('span', 'home-bar-track');
+      const fill = el('span', 'home-bar-fill');
+      fill.style.width = `${Math.max(2, (100 * project.prompts) / top)}%`;
+      track.append(fill);
+      row.append(el('span', 'home-bar-label', project.label), track, el('span', 'home-bar-value', count(project.prompts)));
+      list.append(row);
+    }
+    parts.push(el('h3', 'home-sub', t('home.projects')), list);
+  }
+
+  if (data.tickets.length) {
+    const chips = el('div', 'home-chips');
+    for (const ticket of data.tickets) {
+      chips.append(refChip(ticket.key, ticket.url, { cls: 'is-ticket', title: `${ticket.url}\n${t('home.ticketChats', { n: ticket.chats })}` }));
+    }
+    parts.push(el('h3', 'home-sub', t('home.tickets')), chips);
+  }
+
+  if (data.hours.some(Boolean)) {
+    const chart = el('div', 'home-hours');
+    const top = Math.max(...data.hours);
+    data.hours.forEach((n, hour) => {
+      const col = el('span', 'home-hour');
+      col.title = t('home.hourTitle', { from: String(hour).padStart(2, '0'), to: String((hour + 1) % 24).padStart(2, '0'), n });
+      const bar = el('span', 'home-hour-bar');
+      bar.style.height = n ? `${Math.max(4, (100 * n) / top)}%` : '0';
+      col.append(bar);
+      chart.append(col);
+    });
+    const axis = el('div', 'home-hours-axis');
+    for (const hour of [0, 6, 12, 18, 24]) axis.append(el('span', '', String(hour)));
+    parts.push(el('h3', 'home-sub', t('home.hours')), chart, axis);
+  }
+  box.replaceChildren(...parts);
+}
+
+const clockOf = (seconds) => dates().clock.format(new Date(seconds * 1000));
+
+function dayTotals(data) {
+  const prompts = data.chats.flatMap((chat) => chat.prompts);
+  const times = prompts.map(([when]) => when).sort((a, b) => a - b);
+  return {
+    prompts: prompts.length,
+    cost: data.chats.reduce((sum, chat) => sum + chat.cost, 0),
+    from: times[0], to: times[times.length - 1],
+  };
+}
+
+// The day's chats as bullet points to paste into the daily's notes.
+function dayAsText(data) {
+  const lines = [dates().long.format(dateOf(data.day))];
+  for (const chat of data.chats) {
+    const named = [...chat.refs.tickets.map(([key]) => key), ...chat.refs.mrs.map((url) => `!${mrIid(url)}`)];
+    lines.push(`- ${chat.title}${named.length ? ` (${named.join(', ')})` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+function renderDay() {
+  const j = journal();
+  const box = $('#home-day');
+  if (!j.day) {
+    box.replaceChildren(el('p', 'home-note', t('home.loading')));
+    return;
+  }
+  const today = isoDay(new Date());
+  const data = j.dayData?.day === j.day ? j.dayData : null;
+
+  const head = el('div', 'day-head');
+  head.append(el('h2', 'day-title', dates().long.format(dateOf(j.day))));
+  const jump = el('div', 'seg day-jump');
+  const previous = j.monthData?.previous;
+  for (const [label, hint, iso] of [[t('home.lastWorkday'), t('home.lastWorkdayHint'), previous], [t('home.today'), '', today]]) {
+    const button = el('button', iso === j.day ? 'on' : '', label);
+    button.type = 'button';
+    button.disabled = !iso;
+    if (hint) button.title = hint;
+    button.onclick = () => pickDay(iso);
+    jump.append(button);
+  }
+  head.append(jump);
+  const parts = [head];
+
+  if (!data) {
+    parts.push(el('p', 'home-note', j.dayError || t('home.loading')));
+    box.replaceChildren(...parts);
+    return;
+  }
+  if (!data.chats.length) {
+    parts.push(el('p', 'home-note', t('home.dayEmpty')));
+    box.replaceChildren(...parts);
+    return;
+  }
+  const totals = dayTotals(data);
+  const figures = [t('home.chatsN', { n: data.chats.length }), t('home.promptsN', { n: totals.prompts })];
+  if (totals.cost) figures.push(`≈ ${money(totals.cost)}`);
+  if (totals.from) figures.push(`${clockOf(totals.from)}–${clockOf(totals.to)}`);
+  parts.push(el('p', 'day-figures', figures.join(' · ')));
+
+  const actions = el('div', 'day-actions');
+  const copy = el('button', 'btn');
+  copy.type = 'button';
+  copy.title = t('home.copyListHint');
+  copy.append(icon('copy'), el('span', '', t('home.copyList')));
+  copy.onclick = () => copyText(dayAsText(data), copy);
+  actions.append(copy);
+  const summing = j.summing === data.day || data.summing_up;
+  if (!data.summary && !summing) {
+    const sum = el('button', 'btn primary', t('home.summarize'));
+    sum.type = 'button';
+    sum.title = t('home.summarizeHint');
+    sum.onclick = () => summarizeDay(data.day);
+    actions.append(sum);
+  }
+  parts.push(actions);
+
+  const summary = summaryBox(data, totals, summing);
+  if (summary) parts.push(summary);
+
+  const list = el('div', 'day-chats');
+  for (const chat of data.chats) list.append(dayChat(data.day, chat));
+  parts.push(list);
+  box.replaceChildren(...parts);
+}
+
+function summaryBox(data, totals, summing) {
+  const j = journal();
+  const error = j.summaryError?.day === data.day ? j.summaryError.message : null;
+  if (!data.summary && !summing && !error) return null;
+  const box = el('section', 'day-summary');
+  if (summing) {
+    box.append(el('p', 'home-note busy', t('home.summing')));
+    return box;
+  }
+  if (error) box.append(el('p', 'error', error));
+  const s = data.summary;
+  if (!s) return box;
+  const body = el('div', 'md day-summary-text');
+  renderMarkdown(body, s.text);
+  const made = new Date(s.made * 1000);
+  const when = `${dates().short.format(made)} ${dates().clock.format(made)}`;
+  const foot = el('div', 'day-summary-foot');
+  const meta = el('span', 'day-summary-meta', t('home.summaryMade', { when, cost: s.cost ? money(s.cost) : '' }));
+  if (s.prompts !== totals.prompts || s.chats !== data.chats.length) meta.append(' · ', el('span', 'day-summary-stale', t('home.summaryStale')));
+  const buttons = el('span', 'day-summary-buttons');
+  foot.append(meta, buttons);
+  const copy = el('button', 'btn');
+  copy.type = 'button';
+  copy.append(icon('copy'), el('span', '', t('copy')));
+  copy.onclick = () => copyText(s.text, copy);
+  const again = el('button', 'btn', t('home.resummarize'));
+  again.type = 'button';
+  again.title = t('home.summarizeHint');
+  again.onclick = () => summarizeDay(data.day);
+  buttons.append(copy, again);
+  box.append(body, foot);
+  return box;
+}
+
+async function summarizeDay(day) {
+  const j = journal();
+  j.summing = day;
+  j.summaryError = null;
+  renderDay();
+  try {
+    const { summary } = await api('POST', '/api/journal/summary', { day });
+    j.seq++;  // a refresh still on its way knows nothing of it
+    if (j.dayData?.day === day) j.dayData.summary = summary;
+  } catch (e) {
+    j.summaryError = { day, message: e.message };
+  }
+  j.summing = null;
+  if (j.dayData?.day === day) j.dayData.summing_up = false;
+  renderDay();
+}
+
+function dayChat(day, chat) {
+  const j = journal();
+  const item = el('article', 'day-chat');
+  const head = el('div', 'day-chat-head');
+  const known = state.byId.has(chat.id);
+  const title = el(known ? 'button' : 'span', 'day-chat-title', chat.title);
+  if (known) {
+    title.type = 'button';
+    title.title = t('home.openChat');
+    title.onclick = () => openSession(chat.id);
+  } else {
+    title.title = t('home.promptsOnlyHint');
+  }
+  head.append(title);
+  if (chat.prompts.length) head.append(el('span', 'day-chat-time', `${clockOf(chat.prompts[0][0])}–${clockOf(chat.prompts[chat.prompts.length - 1][0])}`));
+  item.append(head);
+
+  const meta = el('div', 'day-chat-meta');
+  if (chat.cwd_label) meta.append(el('span', 'day-chat-folder', chat.cwd_label));
+  if (chat.cost) meta.append(el('span', '', `≈ ${money(chat.cost)}`));
+  if (!known) meta.append(el('span', 'day-chat-flag', t('home.promptsOnly')));
+  for (const [key, url] of chat.refs.tickets.slice(0, 4)) meta.append(refChip(key, url, { cls: 'is-ticket' }));
+  for (const url of chat.refs.mrs.slice(0, 3)) meta.append(refChip(`!${mrIid(url)}`, url));
+  item.append(meta);
+  if (chat.note) item.append(el('p', 'day-chat-note', chat.note));
+
+  if (chat.prompts.length) {
+    const key = `${day} ${chat.id}`;
+    const details = el('details', 'day-prompts');
+    details.open = j.open.has(key);
+    details.ontoggle = () => (details.open ? j.open.add(key) : j.open.delete(key));
+    details.append(el('summary', '', t('home.showPrompts', { n: chat.prompts.length })));
+    const list = el('ol');
+    for (const [when, text] of chat.prompts) {
+      const row = el('li');
+      row.append(el('time', '', clockOf(when)), el('span', '', text));
+      list.append(row);
+    }
+    details.append(list);
+    item.append(details);
+  } else {
+    item.append(el('p', 'home-note', t('home.workedOn')));
+  }
+  return item;
+}
+
 // ---- keeping the chats: the CLI's cleanupPeriodDays --------------------------------------------
 
 async function checkRetention() {
@@ -5955,6 +6406,7 @@ function wire() {
   document.addEventListener('click', (ev) => {
     const action = ev.target.closest('[data-action]')?.dataset.action;
     if (action === 'toggle-sidebar') setCollapsed(!$('#app').classList.contains('collapsed'));
+    else if (action === 'home') goHome();
     else if (action === 'new-chat') openNewDialog();
     else if (action === 'new-folder' && ev.detail < 2) newFolder();  // a double click makes one folder
     else if (action === 'settings') openSettings();
@@ -6191,7 +6643,7 @@ async function start() {
     openSession(linked);
   } else if (findTab(wanted)) activate(wanted);
   else if (wantedSid && findTab(wantedSid)) activate(wantedSid);
-  else if (state.tabs.length) activate(state.tabs[0].id);
+  else if (state.tabs.length && wanted !== null) activate(state.tabs[0].id);  // null: the start page was shown
   paint();
   askNotifyPermission();
   everyTwoSeconds(() => {

@@ -18,7 +18,7 @@
       <div class="sidebar-inner">
         <div class="side-head">
           <button class="icon-btn" data-action="toggle-sidebar" data-i18n-label="sidebar.collapse" data-keys="toggleSidebar" data-icon="panel"></button>
-          <span class="brand">CLIDA</span>
+          <button class="brand" data-action="home" data-i18n-label="home.open">CLIDA</button>
           <button class="icon-btn" data-action="new-folder" data-i18n-label="folder.new" data-icon="folderPlus"></button>
         </div>
         <button class="new-chat" data-action="new-chat" data-i18n-label="chat.new" data-keys="newChat"><span data-icon="plus"></span><span data-i18n="chat.new">Neuer Chat</span></button>
@@ -42,6 +42,7 @@
       <div class="tabbar">
         <div class="rail">
           <button class="icon-btn" data-action="toggle-sidebar" data-i18n-label="sidebar.expand" data-keys="toggleSidebar" data-icon="panel"></button>
+          <button class="icon-btn" data-action="home" data-i18n-label="home.open" data-icon="home"></button>
         </div>
         <div id="tabs" class="tabs" role="tablist"></div>
         <button class="icon-btn tab-new" data-action="new-chat" data-i18n-label="chat.new" data-keys="newChat" data-icon="add"></button>
@@ -49,12 +50,25 @@
       <div id="banner" class="banner" hidden></div>
       <div id="views" class="views">
         <div id="drop-hint" class="drop-hint" hidden></div>
-        <div id="empty" class="empty">
-          <h1 data-i18n="empty.title">Womit legen wir los?</h1>
-          <p><span data-i18n="empty.text">Starte einen neuen Chat oder öffne links einen früheren.</span><br><span data-i18n="empty.background">Laufende Sessions arbeiten im Hintergrund weiter, auch wenn ihr Tab geschlossen ist.</span></p>
-          <button class="btn primary" data-action="new-chat" data-i18n="chat.new">Neuer Chat</button>
-          <dl id="keys" class="keys"></dl>
-        </div>
+        <section id="home" class="home" aria-labelledby="home-title" hidden>
+          <div class="home-inner">
+            <header class="home-head">
+              <div>
+                <h1 id="home-title" data-i18n="empty.title">Womit legen wir los?</h1>
+                <p><span data-i18n="empty.text">Starte einen neuen Chat oder öffne links einen früheren.</span> <span data-i18n="empty.background">Laufende Sessions arbeiten im Hintergrund weiter, auch wenn ihr Tab geschlossen ist.</span></p>
+              </div>
+              <button class="btn primary" data-action="new-chat" data-i18n="chat.new">Neuer Chat</button>
+            </header>
+            <div class="home-grid">
+              <div class="home-col">
+                <section id="home-cal" class="home-card cal"></section>
+                <section id="home-stats" class="home-card"></section>
+              </div>
+              <section id="home-day" class="home-card day"></section>
+            </div>
+            <dl id="keys" class="keys"></dl>
+          </div>
+        </section>
       </div>
     </main>
   </div>

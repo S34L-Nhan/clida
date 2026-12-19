@@ -522,6 +522,38 @@ def compact_summary(paths: list, entry_id: str):
     return None
 
 
+def last_answer(paths: list, day: str):
+    """Claude's last answer (its text, not tool calls) on a local day in the chat's transcripts,
+    or None: what the start page's summary of a day reads besides the prompts."""
+    start = datetime.datetime.combine(datetime.date.fromisoformat(day), datetime.time.min).astimezone()
+    utc_days = {(start + datetime.timedelta(hours=h)).astimezone(datetime.timezone.utc).date().isoformat() for h in (0, 12, 24 - 1e-6)}
+    needles = [b'"timestamp":"' + d.encode() for d in utc_days]
+    best = (None, None)
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                for line in f:
+                    if (_ASSISTANT not in line or line.startswith(_SKIP_PREFIXES) or b'"isSidechain":true' in line
+                            or not any(needle in line for needle in needles)):
+                        continue
+                    entry = _loads(line)
+                    if not entry or entry.get("type") != "assistant" or not _str(entry.get("timestamp")):
+                        continue
+                    try:
+                        if _local_day(entry["timestamp"]) != day:
+                            continue
+                    except ValueError:
+                        continue
+                    content = (entry.get("message") or {}).get("content")
+                    text = "\n".join(_str(b.get("text")) or "" for b in content if isinstance(b, dict) and b.get("type") == "text") \
+                        if isinstance(content, list) else ""
+                    if text.strip() and (best[0] is None or entry["timestamp"] >= best[0]):
+                        best = (entry["timestamp"], text.strip())
+        except OSError:
+            continue
+    return best[1]
+
+
 def compacted_since(paths: list, since: float) -> bool:
     """Whether one of the chat's transcripts records a compaction at or after since (seconds)."""
     for path in paths:

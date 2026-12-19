@@ -58,6 +58,9 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("POST", r"/api/worktrees/remove", "worktree_remove"),
     ("POST", r"/api/worktrees/pull", "worktree_pull"),
     ("POST", r"/api/worktrees/size", "worktree_size"),
+    ("GET", r"/api/journal/month", "journal_month"),
+    ("GET", r"/api/journal/day", "journal_day"),
+    ("POST", r"/api/journal/summary", "journal_summary"),
     ("GET", r"/api/retention", "retention"),
     ("PUT", r"/api/retention", "set_retention"),
     ("PUT", rf"/api/sessions/{SID}/title", "rename"),
@@ -402,6 +405,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_delete_folder(self, fid):
         self._send_json(200, self.desk.delete_folder(fid))
+
+    def route_journal_month(self):
+        self._send_json(200, self.desk.journal_month(self._query("m")))
+
+    def route_journal_day(self):
+        self._send_json(200, self.desk.journal_day(self._query("d")))
+
+    def route_journal_summary(self):
+        self._send_json(200, self.desk.journal_summary(self._body()))
 
     def route_settings(self):
         self._send_json(200, self.desk.get_settings())

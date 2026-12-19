@@ -116,6 +116,18 @@ Each row links the chats that name the merge request.
 
 *Worktrees* at the bottom of the sidebar lists every worktree of a repository your chats worked in, also the ones Claude made with `git worktree add`: branch, *gemergt* (merged into the remote's default branch), *gepusht* (a detached checkout whose commit a remote branch has, like a review's), files not committed, a session running in it, its last checkout or commit, the chats that used it, and its size on request. *Erledigte auswählen* (pick done ones) ticks the merged or pushed ones without changes, and *entfernen* (remove) deletes them; a branch goes too when all its commits are in the default branch. Uncommitted work, a detached HEAD with commits no branch has, and a running session are named in the question or refused. *Aktualisieren (git pull --ff-only)* brings the main checkout up to its upstream, only by fast-forward.
 
+### Start page
+
+What was done with Claude on which day, for the daily standup. The start page shows while no tab is: after the last one is closed, or with a click on *CLIDA* at the top of the sidebar (with the sidebar folded in, the house icon next to the tabs). It stays after a reload.
+
+- **Calendar**: a month, each day shaded by the prompts typed that day (on a log scale, so one long day does not leave all others pale); hover a day for its prompts, chats and cost. A click picks the day; the arrows go to other months.
+- **The month in figures**: days with chats, chats, prompts and cost (the CLI's own figure), the folders with the most prompts, the tickets the month's chats name, and the time of day of the prompts.
+- **The day**: its chats in the order they began, each with the time of its first and last prompt that day, its folder, cost that day, tickets and merge requests, your session note, and the prompts themselves (folded). A click on a title opens the chat. *Letzter Arbeitstag* (last working day) jumps to the last day before today with chats, which the page also opens with; *Heute* (today) to today.
+- **Liste kopieren** (copy list) copies the day's chats as bullet points: title, tickets, merge requests.
+- **Mit Claude zusammenfassen** (sum up with Claude) sends, for each chat of the day, its title, folder, tickets, your note, your prompts and Claude's last answer that day to the CLI (`claude -p` with Sonnet, no tools, no transcript kept), which makes a few general bullet points for the standup of them, in the language set. Only on that click; it costs a cent or two. The result is kept in `~/.clida/journal/<day>.json` and shows again next time, with a note when the day had more since; *Neu zusammenfassen* (sum up again) replaces it.
+
+Prompts come from the CLI's prompt history (`~/.claude/history.jsonl`), which it never cleans up, so a day keeps its prompts after the CLI deleted the chat (pastes as placeholders, like *nur Prompts*). The CLI's own commands that change nothing of the work (`/clear`, `/compact`, `/model` …) do not count. A chat only that history knows, in a temporary folder, is left out: scripts and tests run there. A chat without a prompt that day but with cost (Claude worked on past midnight) is listed too.
+
 ### Notes
 
 Private notes that Claude never sees:
@@ -224,6 +236,7 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
   - `connectors.py` lists the accesses of the settings' connectors tab (glab, Git Credential Manager, `claude mcp`) and renews or revokes them through those tools.
   - `keybindings.py` reads and writes the shortcuts: CLIDA's own and the CLI's `~/.claude/keybindings.json`, with the CLI actions the settings list and their defaults.
   - `memory.py` keeps each chat's working state and gives every CLI the arguments for it (`--append-system-prompt`, `--settings` with the hooks and the permission rule). `precompact.py` is the compaction hook, a script of its own run by the CLI, which always exits 0, as exit 2 would stop the compaction; it also holds the one answer to which file a chat uses (`state_key`), which the server and `permit.py`, the `PreToolUse` hook, use too.
+  - `journal.py` gathers prompts and cost by day for the start page and builds what a day's summary sends to the CLI; `Desk.journal_summary` in `app.py` runs it.
   - `library.py` (folders, archive), `notes.py`, `settings.py`, `ws.py` (WebSocket for the terminal).
 - `static/`: the frontend, plain JavaScript without a build step. `i18n.js` holds all texts in both languages. `tick.js` is a worker that times the status poll, so a minimized window still notices a session that waits.
 - `bin/clida`: the launcher, plain bash that also runs on macOS's bash 3.2.
@@ -250,7 +263,7 @@ Anyone who reaches the server can start terminals, so:
 
 ### Data
 
-Everything CLIDA stores is in `~/.clida`: settings, its own keyboard shortcuts, titles, folders, notes, the working states (`memory/`, one file per chat, `links.json` for which chats share or were given which file, and `hook.log`), which chat has which worktree, the chat index and the search index (caches, safe to delete), uploads, the server log, and `archive/`, hard links to every transcript (a copy where a link cannot be made), so chats outlive the CLI's cleanup; deleting a chat in CLIDA deletes its link too. The worktrees themselves live in their repositories, in `.claude/worktrees/` (before, next to them in `<repo>.worktrees/`, where older ones stay). A fork is a new transcript in `~/.claude/projects/` next to its original, with a copy of the original's file backups in `~/.claude/file-history/`. Shortcuts for the CLI are saved in its own `~/.claude/keybindings.json`. A file that cannot be read is moved aside as `<name>.corrupt-<time>` instead of being overwritten.
+Everything CLIDA stores is in `~/.clida`: settings, its own keyboard shortcuts, titles, folders, notes, the working states (`memory/`, one file per chat, `links.json` for which chats share or were given which file, and `hook.log`), which chat has which worktree, the start page's summaries of a day (`journal/`), the chat index and the search index (caches, safe to delete), uploads, the server log, and `archive/`, hard links to every transcript (a copy where a link cannot be made), so chats outlive the CLI's cleanup; deleting a chat in CLIDA deletes its link too. The worktrees themselves live in their repositories, in `.claude/worktrees/` (before, next to them in `<repo>.worktrees/`, where older ones stay). A fork is a new transcript in `~/.claude/projects/` next to its original, with a copy of the original's file backups in `~/.claude/file-history/`. Shortcuts for the CLI are saved in its own `~/.claude/keybindings.json`. A file that cannot be read is moved aside as `<name>.corrupt-<time>` instead of being overwritten.
 
 `CLIDA_PORT`, `CLIDA_HOME` and `CLIDA_CLAUDE` (path to the CLI) change the port and paths.
 

@@ -16,7 +16,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, locate, memory, mrs, precompact, registry, storage, transcripts, wtadmin
+from . import CLAUDE_HOME, STATE_DIR, browser, commits, connectors, gitrepo, journal, locate, memory, mrs, precompact, registry, storage, transcripts, wtadmin
 from .gitrepo import GitError
 from .keybindings import Keybindings, KeysError
 from .library import Library
@@ -41,6 +41,9 @@ COMPACTION_MAX = 900
 STATE_GC_FIRST, STATE_GC_EVERY = 120, 24 * 3600  # seconds until working states nobody uses go, and between
 
 TITLES_FILE = STATE_DIR / "titles.json"
+JOURNAL_DIR = STATE_DIR / "journal"  # the start page's summaries of a day, one file per day
+SUMMARY_TIMEOUT = 300  # seconds the CLI may take to sum up a day
+SUMMARY_MODEL = "sonnet"
 CLI_SETTINGS = CLAUDE_HOME / "settings.json"
 RETENTION_SAFE = 365  # days of the CLI's cleanupPeriodDays from which on CLIDA does not warn
 
@@ -141,6 +144,8 @@ class Desk:
         self._rewinding = set()  # chats whose files the CLI is putting back now
         self._rewinding_lock = threading.Lock()
         self._committing = threading.Lock()  # one commit or push at a time: a second would race over the index
+        self._summing_up = threading.Lock()  # one summary of a day at a time (see journal_summary)
+        self._summing_day = None  # the day being summed up
         # New on every start: an open window that sees it change reloads, with the new code.
         self.boot = secrets.token_hex(6)
         self._windows = {}  # window id -> time of its last request (monotonic)
@@ -1410,6 +1415,115 @@ class Desk:
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
         os.replace(tmp, CLI_SETTINGS)
         return self.retention()
+
+    # -- start page: what was done on which day (journal.py) ---------------------------------
+
+    def _activity(self):
+        """Prompts and cost of every chat (journal.gather), and every transcript's index entry by chat."""
+        self.index.scan()
+        by_id = {}
+        for info in self.index.everything():
+            by_id.setdefault(info["id"], []).append(info)
+        library = self.library.snapshot()
+        known = self.titles.ids() | set(library["folder_of"]) | set(self.notes.session_previews())
+        return journal.gather(transcripts.prompt_history(), by_id, known), by_id
+
+    def _journal_chat(self, sid: str, entry: dict, infos: list):
+        """Title and folder of a chat on the start page: the sidebar's, or from the prompt history."""
+        info = self.index.get(sid) or (max(infos, key=lambda i: i["mtime"]) if infos else None)
+        title = self._title(sid, info or ({"first_prompt": entry["prompts"][0][1]} if entry["prompts"] else None))
+        cwd = (info or {}).get("cwd") or entry["project"]
+        return title, _home_label(cwd) or (info or {}).get("project")
+
+    def journal_month(self, month) -> dict:
+        try:
+            month = journal.parse_month(month)
+        except ValueError:
+            raise HttpError(400, tr("Ungültiger Monat", "Invalid month"))
+        activity, by_id = self._activity()
+        prefixes = transcripts.jira_prefixes(self.index.everything())
+        chats = {}
+
+        def chat(sid):
+            if sid not in chats:
+                chats[sid] = self._journal_chat(sid, activity[sid], by_id.get(sid, []))
+            return chats[sid]
+
+        return journal.month(activity, month, lambda sid, entry: chat(sid)[1],
+                             lambda sid: transcripts.refs_of(by_id.get(sid, []), chat(sid)[0], prefixes))
+
+    def _journal_day(self, day: str) -> list:
+        activity, by_id = self._activity()
+        prefixes = transcripts.jira_prefixes(self.index.everything())
+        notes = self.notes.session_previews()
+        out = []
+        for sid, prompts, cost in journal.day_chats(activity, day):
+            infos = by_id.get(sid, [])
+            title, label = self._journal_chat(sid, activity[sid], infos)
+            out.append({
+                "id": sid, "title": title, "cwd_label": label,
+                "prompts": [[round(when, 3), text[:journal.PROMPT_TEXT_MAX]] for when, text in prompts],
+                "cost": round(cost, 4), "refs": transcripts.refs_of(infos, title, prefixes),
+                "note": notes.get(sid), "paths": [info["path"] for info in infos],
+            })
+        return out
+
+    @staticmethod
+    def _summary_file(day: str) -> Path:
+        return JOURNAL_DIR / f"{day}.json"
+
+    def journal_day(self, day) -> dict:
+        try:
+            day = journal.parse_day(day)
+        except ValueError:
+            raise HttpError(400, tr("Ungültiges Datum", "Invalid date"))
+        chats = self._journal_day(day)
+        for chat in chats:
+            del chat["paths"]
+        summary = storage.load(self._summary_file(day))
+        return {"day": day, "chats": chats, "summary": summary, "summing_up": self._summing_day == day}
+
+    def journal_summary(self, body: dict) -> dict:
+        """Sum up a day for the daily standup: its chats go to the CLI (claude -p, no tools, no
+        transcript kept), the answer is kept in ~/.clida/journal/<day>.json."""
+        try:
+            day = journal.parse_day(body.get("day"))
+        except ValueError:
+            raise HttpError(400, tr("Ungültiges Datum", "Invalid date"))
+        if not self._summing_up.acquire(blocking=False):
+            raise HttpError(409, tr("Es wird schon ein Tag zusammengefasst.", "A day is being summed up already."))
+        self._summing_day = day
+        try:
+            chats = self._journal_day(day)
+            if not chats:
+                raise HttpError(409, tr("An diesem Tag gab es keine Chats.", "There were no chats on that day."))
+            for chat in chats:
+                chat["answer"] = transcripts.last_answer(chat["paths"], day) if chat["paths"] else None
+            lang = tr("de", "en")
+            argv = [self.terminals.claude, "-p", "--output-format", "json", "--no-session-persistence",
+                    "--model", SUMMARY_MODEL, "--system-prompt", journal.summary_system_prompt(lang), "--tools", ""]
+            JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
+            try:
+                done = subprocess.run(argv, input=journal.summary_input(day, chats, lang), capture_output=True, text=True,
+                                      timeout=SUMMARY_TIMEOUT, cwd=str(JOURNAL_DIR), env=child_env())
+            except subprocess.TimeoutExpired:
+                raise HttpError(504, tr("Claude hat nicht rechtzeitig geantwortet.", "Claude did not answer in time."))
+            except OSError as e:
+                raise HttpError(502, tr("Die Claude CLI ließ sich nicht starten: ", "The Claude CLI could not be started: ") + str(e))
+            try:
+                result = journal.parse_result(done.stdout)
+            except ValueError as e:
+                # The CLI's own error (no credit, not logged in) is its result; else what it printed.
+                said = str(e) if done.stdout.lstrip().startswith("{") else ""
+                detail = said or ((done.stderr or "").strip().splitlines() or [f"exit {done.returncode}"])[-1]
+                raise HttpError(502, tr("Die Zusammenfassung schlug fehl: ", "The summary failed: ") + detail[:500])
+            summary = {**result, "made": time.time(), "model": SUMMARY_MODEL,
+                       "prompts": sum(len(chat["prompts"]) for chat in chats), "chats": len(chats)}
+            storage.save(self._summary_file(day), summary)
+            return {"summary": summary}
+        finally:
+            self._summing_day = None
+            self._summing_up.release()
 
     # -- settings ---------------------------------------------------------------------------
 
