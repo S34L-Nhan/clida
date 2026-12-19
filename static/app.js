@@ -1484,6 +1484,7 @@ function paintView(tab) {
   tab.hist.hidden = showTerm || showChanges;
   tab.changesPane.hidden = !showChanges;
   tab.termWrap.hidden = !showTerm;
+  tab.root.classList.toggle('term-shown', showTerm);  // the working state floats over it (app.css)
   // A tab opened before any answer knew its terminal: attach it once the row is there.
   if (showTerm && row.status !== 'exited' && !tab.term && tab.id === state.active) ensureTerminal(tab);
   renderWorktreeBar(tab);
@@ -6111,6 +6112,16 @@ function wire() {
     else return;
     ev.preventDefault();
     ev.stopPropagation();
+  }, true);
+
+  // The working state opened over the terminal goes away with a click anywhere else, into the
+  // terminal as well (the click still reaches it); in the history it stays open until closed.
+  document.addEventListener('pointerdown', (ev) => {
+    const tab = activeTab();
+    if (!tab?.root.classList.contains('term-shown') || !tab.memoryBar.classList.contains('open')) return;
+    if (tab.memoryBar.contains(ev.target)) return;
+    store.set('memoryOpen', false);
+    for (const other of state.tabs) renderMemory(other);
   }, true);
 
   document.addEventListener('visibilitychange', () => {

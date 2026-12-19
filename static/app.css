@@ -843,6 +843,20 @@ body.mr-dragging, body.mr-dragging * { user-select: none !important; -webkit-use
 .memory-meta { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; }
 .memory-warn { flex: none; color: var(--danger-text); font-size: 12px; font-weight: 600; }
 .memory-body { padding: 0 20px 10px 66px; }
+/* Over the terminal the opened state floats instead of pushing it down: a smaller terminal would
+   have the CLI draw its whole screen anew each time it opens and closes. A click outside puts it away. */
+.view.term-shown .memory-bar { position: relative; z-index: 4; overflow: visible; max-height: none; }
+.view.term-shown .memory-bar.open .memory-body {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  max-height: 45vh;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+  box-shadow: var(--shadow);
+}
 .msg-wrap { position: relative; }
 .msg-wrap.found { animation: found 2.4s ease-out; border-radius: 10px; }
 @keyframes found { 0%, 35% { background: color-mix(in srgb, var(--accent) 14%, transparent); } 100% { background: transparent; } }
