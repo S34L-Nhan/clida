@@ -27,7 +27,7 @@ PROJECTS = CLAUDE_HOME / "projects"
 ARCHIVE = STATE_DIR / "archive"
 HISTORY_FILE = CLAUDE_HOME / "history.jsonl"  # every prompt typed, with its session id: kept by the CLI for good
 INDEX_FILE = STATE_DIR / "index.json"
-INDEX_VERSION = 9
+INDEX_VERSION = 10
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # Metadata entries are written with "type" as their first key.
@@ -60,7 +60,8 @@ _TOOL_RESULT = b'"tool_use_id"'
 # What a chat refers to, found in the raw lines of its prompts and answers (tool results left out:
 # a listing of merge requests names many a chat has nothing to do with).
 _MR_URL = re.compile(rb"https?://[\w.-]+(?::\d+)?/[\w.~/-]+?/-/merge_requests/\d+")
-_JIRA_URL = re.compile(rb"(https?://[\w.-]+)/(?:browse|jira/[\w/-]*?)/([A-Z][A-Z0-9]{1,9})-\d{1,7}\b")
+# Only a host with a dot in its name: a made-up link in test data (https://j/browse/ABC-1) teaches nothing.
+_JIRA_URL = re.compile(rb"(https?://[\w-]+(?:\.[\w-]+)+)/(?:browse|jira/[\w/-]*?)/([A-Z][A-Z0-9]{1,9})-\d{1,7}\b")
 _SENTRY_URL = re.compile(rb"https?://[\w.-]*sentry[\w.-]*/[\w./-]*?issues/\d+")
 # Letters only before the dash, and nothing but digits after it: no part of a uuid (a0d38799-2484-…).
 _KEY = re.compile(rb"(?<![A-Za-z0-9])([A-Za-z]{2,10})-(\d{1,7})(?![\w-])")

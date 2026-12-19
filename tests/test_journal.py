@@ -65,13 +65,13 @@ class Month(unittest.TestCase):
             a: {"project": "/r/one", "prompts": [(at(9), "x"), (at(9, 30), "y"), (at(14, day="2026-03-11"), "z")], "cost_days": {DAY: 1.5}},
             b: {"project": "/r/two", "prompts": [(at(9, day="2026-02-27"), "old")], "cost_days": {"2026-03-12": 0.25}},
         }
-        refs = {a: {"tickets": [["WAWI-1", "https://j/browse/WAWI-1"]]}, b: {"tickets": [["WAWI-1", "https://j/browse/WAWI-1"]]}}
+        refs = {a: {"tickets": [["TEST-1", "https://jira/browse/TEST-1"]]}, b: {"tickets": [["TEST-1", "https://jira/browse/TEST-1"]]}}
         got = journal.month(activity, "2026-03", lambda sid, e: e["project"], refs.get)
         self.assertEqual(got["days"][DAY], {"prompts": 2, "chats": 1, "cost": 1.5})
         self.assertEqual(got["days"]["2026-03-12"], {"prompts": 0, "chats": 1, "cost": 0.25})  # worked on, no prompt
         self.assertEqual(got["totals"], {"days": 3, "chats": 2, "prompts": 3, "cost": 1.75})
         self.assertEqual(got["projects"], [{"label": "/r/one", "prompts": 3, "chats": 1}])
-        self.assertEqual(got["tickets"], [{"key": "WAWI-1", "url": "https://j/browse/WAWI-1", "chats": 2}])
+        self.assertEqual(got["tickets"], [{"key": "TEST-1", "url": "https://jira/browse/TEST-1", "chats": 2}])
         self.assertEqual(got["hours"][9], 2)
         self.assertEqual(got["first"], "2026-02-27")
         self.assertEqual(got["previous"], "2026-03-12")  # all before today
@@ -87,13 +87,13 @@ class Month(unittest.TestCase):
 
 class SummaryInput(unittest.TestCase):
     def test_long_day_is_cut(self):
-        chats = [{"title": f"Chat {i}", "cwd_label": "~/r", "refs": {"tickets": [["WAWI-7", "u"]], "mrs": []}, "note": None,
+        chats = [{"title": f"Chat {i}", "cwd_label": "~/r", "refs": {"tickets": [["TEST-7", "u"]], "mrs": []}, "note": None,
                   "prompts": [(at(9), "p" * 2000)] * 60, "answer": "done " * 1000} for i in range(40)]
         text = journal.summary_input(DAY, chats, "de")
         self.assertLessEqual(len(text), journal.SUMMARY_INPUT_MAX + 2000)
         self.assertIn("Tag: Dienstag, 10.03.2026", text)
         self.assertIn("20 weitere Prompts", text)  # 60 prompts: first and last 20
-        self.assertIn("WAWI-7", text)
+        self.assertIn("TEST-7", text)
         self.assertIn("Weitere Chats (nur Titel): ", text)
         self.assertIn("Chat 39", text)
 
@@ -108,7 +108,7 @@ class DeskDay(unittest.TestCase):
         self.a, self.ghost = S.sid(), S.sid()
         u1 = S.sid()
         S.write(self.a, [
-            S.user(u1, "Export repariert? WAWI-12", at=iso(at(9))),
+            S.user(u1, "Export repariert? TEST-12", at=iso(at(9))),
             S.assistant(S.sid(), "Erst mal schauen.", parent=u1, at=iso(at(9, 1))),
             cost(0.4),
             S.assistant(S.sid(), "Fertig: Export repariert, committed.", parent=u1, at=iso(at(16))),
@@ -116,7 +116,7 @@ class DeskDay(unittest.TestCase):
             S.assistant(S.sid(), "Am nächsten Tag", at=iso(at(9, day="2026-03-11"))),
             cost(0.5),
         ])
-        history([(self.a, at(9), "Export repariert? WAWI-12", "/tmp"),
+        history([(self.a, at(9), "Export repariert? TEST-12", "/tmp"),
                  (self.a, at(15), "/clear", "/tmp"),
                  (self.ghost, at(11), "Alte Frage", "/home/u/old"),
                  (S.sid(), at(12), "bench", tempfile.gettempdir() + "/bench")])
@@ -127,7 +127,7 @@ class DeskDay(unittest.TestCase):
         ids = [chat["id"] for chat in got["chats"]]
         self.assertEqual(ids, [self.a, self.ghost])  # in the order they began; the scratch one left out
         chat = got["chats"][0]
-        self.assertEqual([text for _, text in chat["prompts"]], ["Export repariert? WAWI-12"])
+        self.assertEqual([text for _, text in chat["prompts"]], ["Export repariert? TEST-12"])
         self.assertAlmostEqual(chat["cost"], 0.4)
         self.assertEqual(got["chats"][1]["title"], "Alte Frage")
         self.assertIsNone(got["summary"])
@@ -152,9 +152,9 @@ class DeskDay(unittest.TestCase):
         return script
 
     def test_summary(self):
-        desk = Desk(self.fake_cli({"type": "result", "is_error": False, "result": "- WAWI-12: Export repariert", "total_cost_usd": 0.0123}))
+        desk = Desk(self.fake_cli({"type": "result", "is_error": False, "result": "- TEST-12: Export repariert", "total_cost_usd": 0.0123}))
         got = desk.journal_summary({"day": DAY})["summary"]
-        self.assertEqual(got["text"], "- WAWI-12: Export repariert")
+        self.assertEqual(got["text"], "- TEST-12: Export repariert")
         self.assertEqual(got["cost"], 0.0123)
         self.assertEqual((got["prompts"], got["chats"]), (2, 2))
         with open(self.seen + ".in") as f:
@@ -166,7 +166,7 @@ class DeskDay(unittest.TestCase):
             args = f.read().split("\n")
         self.assertIn("--no-session-persistence", args)
         self.assertEqual(args[args.index("--tools") + 1], "")
-        self.assertEqual(desk.journal_day(DAY)["summary"]["text"], "- WAWI-12: Export repariert")  # kept
+        self.assertEqual(desk.journal_day(DAY)["summary"]["text"], "- TEST-12: Export repariert")  # kept
 
     def test_summary_error(self):
         desk = Desk(self.fake_cli({"type": "result", "is_error": True, "result": "Credit balance is too low"}))
