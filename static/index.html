@@ -32,8 +32,8 @@
         <div class="side-foot">
           <div id="retention" class="retention" role="status" hidden></div>
           <div id="cost-today" class="cost-today" hidden></div>
-          <button class="side-btn" data-action="merge-requests"><span data-icon="comment"></span><span data-i18n="mr.page">Merge Requests</span></button>
-          <button class="side-btn" data-action="worktrees"><span data-icon="tree"></span><span data-i18n="wt.page">Worktrees</span></button>
+          <button class="side-btn f-gitlab" data-action="merge-requests"><span data-icon="comment"></span><span data-i18n="mr.page">Merge Requests</span></button>
+          <button class="side-btn f-worktrees" data-action="worktrees"><span data-icon="tree"></span><span data-i18n="wt.page">Worktrees</span></button>
           <button class="side-btn" data-action="settings"><span data-icon="settings"></span><span data-i18n="settings">Einstellungen</span></button>
         </div>
       </div>
@@ -86,8 +86,8 @@
         <label for="new-folder"><span data-i18n="new.folder">Ordner</span> <span class="muted" data-i18n="optional">(optional)</span></label>
         <select id="new-folder"></select>
       </div>
-      <label class="check-row" for="new-worktree"><input id="new-worktree" type="checkbox"> <span data-i18n="new.worktree">In eigenem Git-Worktree</span></label>
-      <div id="new-worktree-box" class="worktree-choice" hidden>
+      <label class="check-row f-worktrees" for="new-worktree"><input id="new-worktree" type="checkbox"> <span data-i18n="new.worktree">In eigenem Git-Worktree</span></label>
+      <div id="new-worktree-box" class="worktree-choice f-worktrees" hidden>
         <label class="check-row" for="new-wt-new"><input id="new-wt-new" name="new-wt-mode" type="radio" value="new"> <span data-i18n="new.wtNew">Neuer Branch clida/… von</span></label>
         <input id="new-base" class="branch-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="new.basePlaceholder" data-i18n-label="new.wtNew">
         <label class="check-row" for="new-wt-existing"><input id="new-wt-existing" name="new-wt-mode" type="radio" value="existing"> <span data-i18n="new.wtExisting">Bestehender Branch</span></label>
@@ -138,10 +138,12 @@
     </div>
     <div class="settings-tabs" role="tablist">
       <button type="button" role="tab" data-settings-tab="general" data-i18n="settings.tabGeneral">Allgemein</button>
+      <button type="button" role="tab" data-settings-tab="features" data-i18n="settings.tabFeatures">Funktionen</button>
       <button type="button" role="tab" data-settings-tab="keys" data-i18n="settings.tabKeys">Tastenkürzel</button>
-      <button type="button" role="tab" data-settings-tab="connectors" data-i18n="settings.tabConnectors">Konnektoren</button>
+      <button type="button" role="tab" class="f-connectors" data-settings-tab="connectors" data-i18n="settings.tabConnectors">Konnektoren</button>
     </div>
     <div id="settings-body"></div>
+    <div id="features-body" class="keys-body" hidden></div>
     <div id="keys-body" class="keys-body" hidden></div>
     <div id="connectors-body" class="keys-body" hidden></div>
     <p id="settings-error" class="error" role="alert"></p>

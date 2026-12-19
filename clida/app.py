@@ -133,13 +133,19 @@ def _first_line(text: str, limit: int = 80) -> str:
     return line if len(line) <= limit else line[:limit - 1] + "…"
 
 
+def _sorting_on_its_own(values: dict) -> bool:
+    """Whether chats get their folder on their own: the setting autoSort, and the sorting itself
+    (the feature sortChats), which it needs."""
+    return values["autoSort"] == "on" and values["sortChats"] == "on"
+
+
 class Desk:
     def __init__(self, claude: str):
-        self.index = transcripts.Index()
+        self.settings = Settings()
+        self.index = transcripts.Index(keeping=lambda: self.settings.snapshot()["keepChats"] == "on")
         self.titles = Titles()
         self.library = Library()
         self.notes = Notes()
-        self.settings = Settings()
         self.memory = Memory()
         self.terminals = Terminals(claude)
         self.changes_cache = transcripts.ChangesCache()
@@ -575,6 +581,9 @@ class Desk:
             title = " ".join(str(body.get("title") or "").split())[:200]
             folder = body.get("folder")
             session_id = str(uuid.uuid4())
+            if body.get("worktree") and self.settings.snapshot()["worktrees"] == "off":
+                raise HttpError(409, tr("Worktrees sind in den Einstellungen ausgeschaltet",
+                                        "Worktrees are switched off in the settings"), code="feature_off")
             if body.get("worktree"):
                 base, branch = (" ".join(str(body.get(key) or "").split()) or None for key in ("base", "branch"))
                 try:
@@ -1048,14 +1057,16 @@ class Desk:
         return all(precompact.begun_since(path, term.started) for path in paths)
 
     def _cli_extra(self, session_id: str) -> tuple:
-        """The arguments and settings a CLI that starts now gets beyond CLIDA's own: the hooks, the
-        working state unless it is switched off, and the auto-compact window if one is set. The
-        chat's recorded system prompt is set right first: the CLI sends that one (Memory.align)."""
+        """The arguments and settings a CLI that starts now gets beyond CLIDA's own: the working state
+        with its hooks unless it is switched off (then the compaction hook only for instructions of
+        the user's own), and the auto-compact window if one is set. The chat's recorded system
+        prompt is set right first: the CLI sends that one (Memory.align)."""
         values = self.settings.snapshot()
         state = values["workingState"] == "on"
         self.memory.align(session_id)
         args, settings = self.memory.cli_args(session_id, time.time(), state=state,
-                                              named=None if state else self.memory.named(session_id))
+                                              named=None if state else self.memory.named(session_id),
+                                              instructions=bool(values["compactInstructions"]))
         if values["autoCompact"] != "auto":
             settings["autoCompactWindow"] = int(values["autoCompact"])  # the CLI's own setting of that name
         return args, settings
@@ -1552,24 +1563,26 @@ class Desk:
         return {"settings": self.settings.snapshot(), "defaults": defaults}
 
     def update_settings(self, body: dict) -> dict:
-        before = self.settings.snapshot()["autoSort"]
+        before = _sorting_on_its_own(self.settings.snapshot())
         try:
             settings = self.settings.update(body)
         except ValueError as e:
             raise HttpError(400, tr("Ungültige Einstellung: ", "Invalid setting: ") + str(e))
-        if settings["autoSort"] != before:
-            # Switched on, it takes the chats begun from now on; those before are the button's.
-            self.library.set_sort_since(time.time() if settings["autoSort"] == "on" else None)
+        if _sorting_on_its_own(settings) != before:
+            # Switched on, it takes the chats begun from now on; those before are the button's. Also
+            # when the sorting itself comes back: the chats begun while it was off are not for it.
+            self.library.set_sort_since(time.time() if _sorting_on_its_own(settings) else None)
         return {"settings": settings}
 
     # -- sorting chats into folders (sorting.py) --------------------------------------------
 
     def _sort_new_chats(self):
-        """While automatic sorting is on, a chat begun since gets its folder after its first answer."""
+        """While automatic sorting is on, a chat begun since gets its folder after its first answer.
+        It needs the sorting itself too (the feature sortChats)."""
         while True:
             time.sleep(SORT_EVERY)
             try:
-                if self.settings.snapshot()["autoSort"] == "on":
+                if _sorting_on_its_own(self.settings.snapshot()):
                     self._sort(auto=True)
             except Exception:  # a thread of its own: it tries again next time
                 traceback.print_exc()

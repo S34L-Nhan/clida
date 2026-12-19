@@ -364,7 +364,7 @@ async function refreshSessions() {
   if (!state.renaming && !state.dragging) renderSidebar();
   paint();
   if (finished) afterTurn();
-  if (homeShown()) loadJournal({ quiet: true });  // today goes on
+  if (homeShown() && feature('startPage')) loadJournal({ quiet: true });  // today goes on
 }
 
 // Change sidebar data on the server. Loads that are still on the way carry the old state,
@@ -1226,7 +1226,7 @@ function buildView(tab) {
   resume.onclick = () => resumeTab(tab);
   const stop = el('button', 'btn danger');
   stop.onclick = () => stopTab(tab);
-  const moveBtn = el('button', 'icon-btn');
+  const moveBtn = el('button', 'icon-btn f-worktrees');
   moveBtn.append(icon('branch'));
   moveBtn.onclick = () => openMoveDialog(tab);
   actions.append(refresh, noteBtn, attach, moveBtn, resume, stop);
@@ -1560,7 +1560,7 @@ function paint() {
   const home = !activeTab();
   const coming = home && $('#home').hidden;
   $('#home').hidden = !home;
-  if (coming) loadJournal();
+  if (coming && feature('startPage')) loadJournal();
   const today = $('#cost-today');
   today.hidden = !state.costToday;
   if (state.costToday) {
@@ -2156,13 +2156,13 @@ function withNotes(tab, item) {
     wrap.after(editor);
   };
   const tools = el('div', 'msg-tools');
-  const fork = el('button', 'icon-btn');
+  const fork = el('button', 'icon-btn f-fork');
   fork.title = t(item.k === 'user' ? 'fork.beforeHint' : 'fork.afterHint');
   fork.append(icon('fork'));
   fork.onclick = () => forkAt(tab, item);
   tools.append(fork);
   if (item.k === 'user') {
-    const rewind = el('button', 'icon-btn');
+    const rewind = el('button', 'icon-btn f-restoreFiles');
     rewind.title = t('rewind.hint');
     rewind.append(icon('restore'));
     rewind.onclick = () => rewindTo(tab, item);
@@ -4076,7 +4076,7 @@ async function submitNewChat(ev) {
   const cwd = $('#new-cwd').value.trim();
   const title = $('#new-title').value.trim();
   const folder = $('#new-folder').value || null;
-  const worktree = $('#new-worktree').checked;
+  const worktree = $('#new-worktree').checked && feature('worktrees');  // ticked before they were switched off
   const choice = branchChoice('new');
   const chosen = worktree ? chosenBranch(choice, $('#new-error')) : {};
   if (!chosen) return;
@@ -4107,11 +4107,9 @@ async function submitNewChat(ev) {
 // and its allowed values in SCHEMA in clida/settings.py, which checks everything it stores.
 // value() is what this window uses right now, apply() switches it.
 
-// Compaction: whether the CLIs CLIDA starts keep a working state (clida/memory.py), the window
-// they compact at on their own, and what a summary is to keep (null: CLIDA's own instructions,
-// state.settingsDefaults has them; "": none). The server applies them.
-let workingState = 'on';
-let autoSort = 'off';
+// Compaction: the window the CLIs CLIDA starts compact at on their own, and what a summary is to
+// keep (null: CLIDA's own instructions, state.settingsDefaults has them; "": none). The server
+// applies them.
 let autoCompact = 'auto';
 let compactInstructions = null;
 const AUTO_COMPACT = ['auto', '100000', '150000', '200000', '300000', '500000', '1000000'];
@@ -4126,17 +4124,11 @@ const SETTINGS = [
       { key: 'notifications', label: 'settings.notifications', hint: 'settings.notificationsHint', note: notifyNote,
         choices: () => ['all', 'waiting', 'off'].map((level) => [level, t(`notify.${level}`)]),
         value: () => notifyLevel, apply: applyNotifications },
-      { key: 'autoSort', label: 'settings.autoSort', hint: 'settings.autoSortHint',
-        choices: () => ['on', 'off'].map((value) => [value, t(`autoSort.${value}`)]),
-        value: () => autoSort, apply: (value) => { autoSort = value; } },
     ],
   },
   {
     section: 'settings.compaction',
     items: [
-      { key: 'workingState', label: 'settings.workingState', hint: 'settings.workingStateHint',
-        choices: () => ['on', 'off'].map((value) => [value, t(`workingState.${value}`)]),
-        value: () => workingState, apply: (value) => { workingState = value; } },
       { key: 'autoCompact', label: 'settings.autoCompact', hint: 'settings.autoCompactHint',
         hintNodes: () => ({ cmd: el('code', '', '/autocompact') }),
         choices: () => AUTO_COMPACT.map((value) => [value, value === 'auto' ? t('autoCompact.auto')
@@ -4162,6 +4154,50 @@ const SETTINGS = [
     ],
   },
 ];
+
+// Features, switched on and off in the settings' features tab (FEATURES in clida/settings.py; the
+// server refuses their routes while they are off). Off puts the name into data-off on <html>, and
+// app.css hides what belongs to it; what would load data on its own asks feature() first. Off by
+// default is what works without a click and costs money, sends data out or changes the CLI, and a
+// new feature, marked experimental, until it has proved itself. Until the server answers, these.
+const features = {
+  startPage: 'on', standupSummary: 'on', sortChats: 'on', autoSort: 'off', workingState: 'on', keepChats: 'on',
+  answerHelpers: 'on', fork: 'on', restoreFiles: 'off', refChips: 'on', gitlab: 'on', worktrees: 'on',
+  commitPush: 'on', connectors: 'on',
+};
+const EXPERIMENTAL = new Set(['restoreFiles']);
+const feature = (name) => features[name] === 'on';
+
+const FEATURES = [
+  { section: 'feat.overview', keys: ['startPage', 'standupSummary'] },
+  { section: 'feat.folders', keys: ['sortChats', 'autoSort'] },
+  { section: 'feat.chats', keys: ['workingState', 'keepChats', 'answerHelpers', 'fork', 'restoreFiles'] },
+  { section: 'feat.git', keys: ['refChips', 'gitlab', 'worktrees', 'commitPush', 'connectors'] },
+].map(({ section, keys }) => ({
+  section,
+  items: keys.map((key) => ({
+    key, label: `feat.${key}`, hint: `feat.${key}Hint`, experimental: EXPERIMENTAL.has(key),
+    // Sorting on its own is the wand's work, done by itself: without the wand it has nothing to do.
+    disabled: key === 'autoSort' ? () => !feature('sortChats') : null,
+    choices: () => [['on', t('feat.on')], ['off', t('feat.off')]],
+    value: () => features[key], apply: (value) => applyFeature(key, value),
+  })),
+}));
+
+function applyFeature(key, value) {
+  const was = features[key];
+  features[key] = value;
+  document.documentElement.dataset.off = Object.keys(features).filter((name) => !feature(name)).join(' ');
+  if (was === value) return;
+  // What is drawn from data loaded only while on: the chats' bars, the start page, the hint to keep chats.
+  for (const tab of state.tabs) renderContextBar(tab);
+  if (key === 'startPage' && value === 'on' && homeShown()) loadJournal();
+  if (key === 'keepChats') {
+    if (value === 'on') checkRetention();
+    else $('#retention').hidden = true;
+  }
+}
+applyFeature('startPage', features.startPage);  // data-off for the defaults, before the server answers
 
 // Why notifications cannot show, if they cannot: the setting alone does not make them appear.
 function notifyNote() {
@@ -4226,7 +4262,7 @@ async function loadSettings() {
     return;  // a server from before the settings: the window keeps what it remembers
   }
   state.serverSettings = stored;
-  for (const item of SETTINGS.flatMap((group) => group.items)) {
+  for (const item of [...SETTINGS, ...FEATURES].flatMap((group) => group.items)) {
     if (stored[item.key] !== undefined && stored[item.key] !== item.value()) item.apply(stored[item.key]);
   }
 }
@@ -4245,18 +4281,27 @@ function openSettings() {
   $('#settings-error').textContent = '';
   renderSettings();
   $('#settings-dialog').showModal();
-  showSettingsTab(store.get('settingsTab', 'general'));
-  if (store.get('settingsTab', 'general') === 'general') $('#settings-body select')?.focus();
+  // The connectors tab, last shown, may be switched off since.
+  const tab = store.get('settingsTab', 'general') === 'connectors' && !feature('connectors') ? 'general' : store.get('settingsTab', 'general');
+  showSettingsTab(tab);
+  if (tab === 'general') $('#settings-body select')?.focus();
 }
 
 function renderSettings(focusKey = null) {
-  $('#settings-body').replaceChildren(...SETTINGS.map((group) => {
+  renderSettingGroups($('#settings-body'), SETTINGS);
+  renderSettingGroups($('#features-body'), FEATURES);
+  if (focusKey) $(`#setting-${focusKey}`)?.focus();
+}
+
+function renderSettingGroups(body, groups) {
+  body.replaceChildren(...groups.map((group) => {
     const section = el('section', 'settings-section');
     section.append(el('h3', '', t(group.section)));
     for (const item of group.items) {
       const text = el('div', 'settings-text');
       const label = el('label', '', t(item.label));
       label.htmlFor = `setting-${item.key}`;
+      if (item.experimental) label.append(' ', el('span', 'settings-badge', t('feat.experimental')));
       text.append(label);
       if (item.hint) {
         const hint = el('p', 'settings-hint');
@@ -4277,6 +4322,7 @@ function renderSettings(focusKey = null) {
         select.append(option);
       }
       select.value = item.value();
+      select.disabled = item.disabled?.() || false;
       select.onchange = () => saveSetting(item, select);
       const row = el('div', 'settings-row');
       row.append(text, select);
@@ -4284,7 +4330,6 @@ function renderSettings(focusKey = null) {
     }
     return section;
   }));
-  if (focusKey) $(`#setting-${focusKey}`)?.focus();
 }
 
 // A setting of free text: the field under its label, saved when it loses the focus; "Standard"
@@ -4967,8 +5012,9 @@ function showSettingsTab(name) {
     button.classList.toggle('on', on);
     button.setAttribute('aria-selected', String(on));
   }
-  $('#settings-dialog').classList.toggle('wide', name !== 'general');
+  $('#settings-dialog').classList.toggle('wide', !['general', 'features'].includes(name));
   $('#settings-body').hidden = name !== 'general';
+  $('#features-body').hidden = name !== 'features';
   $('#settings-actions').hidden = name === 'keys';
   $('#keys-body').hidden = name !== 'keys';
   $('#keys-actions').hidden = name !== 'keys';
@@ -5134,9 +5180,10 @@ function ticketChip(tab, ticket, url) {
 function renderContextBar(tab) {
   const sid = tabSession(tab);
   const session = state.byId.get(sid);
-  const refs = session?.refs || { tickets: [], mrs: [], sentry: [] };
+  // Chips switched off: none. Without GitLab, a merge request's chip is a plain link: nobody asks glab.
+  const refs = (feature('refChips') && session?.refs) || { tickets: [], mrs: [], sentry: [] };
   const where = tab.where;
-  const mrs = refs.mrs.slice(0, CHIP_MRS).map((url) => [url, mrState(url)]);
+  const mrs = refs.mrs.slice(0, CHIP_MRS).map((url) => [url, feature('gitlab') ? mrState(url) : { foreign: true, url }]);
   const ownWorktree = !!tab.changesCounts?.worktree;  // the worktree bar says where it stands
   const signature = JSON.stringify([language(), refs, where, mrs, ownWorktree, session?.ghost, session?.kept]);
   if (signature === tab.ctxSignature) return;
@@ -6278,7 +6325,7 @@ function renderDay() {
   actions.append(copy);
   const summing = j.summing === data.day || data.summing_up;
   if (!data.summary && !summing) {
-    const sum = el('button', 'btn primary', t('home.summarize'));
+    const sum = el('button', 'btn primary f-standupSummary', t('home.summarize'));
     sum.type = 'button';
     sum.title = t('home.summarizeHint');
     sum.onclick = () => summarizeDay(data.day);
@@ -6320,7 +6367,7 @@ function summaryBox(data, totals, summing) {
   copy.type = 'button';
   copy.append(icon('copy'), el('span', '', t('copy')));
   copy.onclick = () => copyText(s.text, copy);
-  const again = el('button', 'btn', t('home.resummarize'));
+  const again = el('button', 'btn f-standupSummary', t('home.resummarize'));
   again.type = 'button';
   again.title = t('home.summarizeHint');
   again.onclick = () => summarizeDay(data.day);
@@ -6395,6 +6442,7 @@ function dayChat(day, chat) {
 // ---- keeping the chats: the CLI's cleanupPeriodDays --------------------------------------------
 
 async function checkRetention() {
+  if (!feature('keepChats')) return;  // CLIDA keeps no chats then: nothing to offer
   let data;
   try {
     data = await api('GET', '/api/retention');

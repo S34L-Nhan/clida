@@ -179,7 +179,10 @@ def run_one(desk, modules, out: Path, variant: str, index: int, compactions: int
     def extra(sid):
         if variant == "A":
             return [], dict(own_memory)
-        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E", "F", "G", "H", "I"))
+        # instructions: B has no working state but CLIDA's compaction hook, which CLIDA now gives
+        # without the state only for instructions of the user's own.
+        args, settings = desk.memory.cli_args(sid, time.time(), state=variant in ("C", "D", "E", "F", "G", "H", "I"),
+                                              instructions=True)
         if variant == "H":  # the Stop hook: the same script, which CLIDA does not register
             command = settings["hooks"]["PreCompact"][0]["hooks"][0]["command"]
             settings["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": command, "timeout": 10}]}]

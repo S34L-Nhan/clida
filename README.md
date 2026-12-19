@@ -143,13 +143,13 @@ Both are Markdown. Pasting rendered text keeps lists, bold and code (converter f
 When the context fills up, the CLI compacts it: it replaces the conversation with a summary (`/compact`, or on its own), and details get lost. So in every chat CLIDA starts, Claude keeps a short file of its own on where the work stands: goal, decisions and why, what is done, results, next steps, open questions. It reads it again after a compaction and goes on from there. Results that are only in the conversation, such as a subagent's report, go in with their particulars, and the summary is told to keep them too: what can be read again from files it leaves out. Each point is a whole statement of one matter, and what is open stays open: terse notes had two facts made one, or an open task noted as done. Measured with `bench/retention.py`, a chat kept 72 % of three subagents' reports through a compaction this way, the CLI alone 50 %, and CLIDA as it was before, which had all tool output left out, 16 % (`bench/results-2026-12-18.md`).
 
 - The bar **Arbeitsstand** (working state) under the header shows it, folded to its first line; a click opens it (for every chat). It is read-only here: Claude writes it. Its tooltip says when it last went into a summary; *nicht übergeben* (not handed over) in red says that at the last compaction the hook failed or did not run while one of CLIDA's CLIs had the chat (hooks turned off, Python not found, a timeout), with the reason. Claude still reads the file afterwards: the summary just lacks it.
-- Each CLI CLIDA starts gets four things for it, none of them in `~/.claude`: a few lines appended to the system prompt that name the file and say how to keep it (the system prompt is not part of the conversation, so a compaction leaves it alone); a `PreCompact` hook that puts the file and what to keep (the instructions from the settings) into the summary's instructions, between markers that end in a random value of each run and with the note that it is data, not instructions (it is what Claude wrote, and could quote anything); the same script as `SessionStart` hook for `compact`, which puts the file, fenced the same way, into the context after each compaction, by hand or on its own (the summary, told the state goes on in its file, leaves the details to it; and after a compaction of the CLI's own the file came back only if Claude read it again); two more `SessionStart` hooks of the same script, which put the subagents' reports back word for word from the transcript, the newest that fit into 10,000 characters each (what the CLI takes from a hook), fenced the same way: they cannot be read again, and neither the summary nor the file has to have judged them worth keeping; and a `PreToolUse` hook (plus a permission rule as a fallback), so Claude reads and edits that chat's own file without asking, also after `/resume` or `/clear` inside the CLI, but no other chat's. The hooks come also with the working state switched off: the compaction hook for the instructions alone. Each run of the compaction hook leaves a line in `~/.clida/memory/hook.log` (kept small: one older file `hook.log.1`).
+- Each CLI CLIDA starts gets four things for it, none of them in `~/.claude`: a few lines appended to the system prompt that name the file and say how to keep it (the system prompt is not part of the conversation, so a compaction leaves it alone); a `PreCompact` hook that puts the file and what to keep (the instructions from the settings) into the summary's instructions, between markers that end in a random value of each run and with the note that it is data, not instructions (it is what Claude wrote, and could quote anything); the same script as `SessionStart` hook for `compact`, which puts the file, fenced the same way, into the context after each compaction, by hand or on its own (the summary, told the state goes on in its file, leaves the details to it; and after a compaction of the CLI's own the file came back only if Claude read it again); two more `SessionStart` hooks of the same script, which put the subagents' reports back word for word from the transcript, the newest that fit into 10,000 characters each (what the CLI takes from a hook), fenced the same way: they cannot be read again, and neither the summary nor the file has to have judged them worth keeping; and a `PreToolUse` hook (plus a permission rule as a fallback), so Claude reads and edits that chat's own file without asking, also after `/resume` or `/clear` inside the CLI, but no other chat's. With the working state switched off a CLI gets no hook at all, unless you wrote instructions of your own for the summary: then the compaction hook alone, for them. Each run of the compaction hook leaves a line in `~/.clida/memory/hook.log` (kept small: one older file `hook.log.1`).
 - In the history, each compaction is a line with how it came about (by hand or on its own) and from how many tokens to how many; a click unfolds the summary that replaced the conversation (loaded then), to check what it kept. After a `/compact` the CLI echoes what the hook handed over, as the command's output, and keeps it in the conversation too (it cannot be switched off: the CLI takes a hook's JSON as text as well); and the history shows that echo as one line. All a hook prints stays under 10,000 characters: of more, the CLI (2.1.352) keeps the whole in a file and puts a preview of 2 KB in its place, which the summary cannot use. The working state gets the room the text around it leaves, about 8,500 characters (2–3k tokens), and is cut short with a note where it is longer. That is room for a state with its results: with 4000, every one in `bench/retention.py` was cut.
 - `/clear` in the CLI starts a new conversation that goes on with the file the CLI was started with (its system prompt names it, and the CLI keeps that); the chat it left keeps the working state as it was, in a copy of its own, and its transcript is changed to name the copy: the recorded system prompt, and wherever the conversation mentions the file (else Claude, resumed there, would go on with the file it wrote before, all the more as the CLI tells it that this one changed). So after `/clear` for a new task, both the old chat and the new one have theirs. A chat that `/resume` goes to keeps its own.
 - A fork starts with the working state as it was at the message it branches off, from the CLI's backups of the files it edited (`~/.claude/file-history/`); without one from then, with a copy of the current file. Its copy of the transcript names that copy, in the system prompt and the conversation alike.
 - Deleting the chat deletes its file. A file no chat uses any more (its transcript gone) goes after 30 days.
 - The CLI records the system prompt in the transcript and sends that one until the next compaction, also when the chat is resumed. So a chat resumed from before gets the hook at once, but the lines in the system prompt only after its next compaction; and with the working state switched off, a resumed chat that was told of its file may still keep it until then (CLIDA lets it, without asking), while the summary no longer gets it.
-- Chats started outside CLIDA get none of it. *Arbeitsstand* in the settings switches it off for chats started from then on.
+- Chats started outside CLIDA get none of it. *Arbeitsstand* under *Funktionen* in the settings switches it off for chats started from then on.
 
 ### Attachments
 
@@ -163,15 +163,32 @@ When the context fills up, the CLI compacts it: it replaces the conversation wit
 
 - **Sprache** (language): German or English. Claude still answers in the language you write in.
 - **Benachrichtigungen** (notifications): while CLIDA is not in front, a system notification when a session waits for you, and by default also when one is done. A click on it opens the chat. They need a CLI that reports its state (any recent one). The browser asks on your first click whether CLIDA may show them (a dismissed question comes again a few times); on Windows they appear in the notification center (unless Focus Assist holds them back).
-- **Chats automatisch einsortieren** (sort chats on their own): off by default. On, a chat begun from then on goes into one of your folders after its first answer, as the sorting button would put it (see Folders above), and a message names it. Each chat is looked at once; if Claude cannot be reached, the button tries again. Chats from before are left to the button.
 - **Farbschema** (color theme): System, light, dark, Solarized, Catppuccin, Nord, Dracula, Gruvbox and Tokyo Night. It colors the terminal too. Set the CLI's own theme once with `/theme` to *Auto (match terminal)*.
 - **Diff-Farben** (diff colors): how strongly added and removed lines are tinted, from subtle to very strong. Comments and selected lines have their own color.
 
 Under **Kompaktierung** (compaction), see *Working state* above:
 
-- **Arbeitsstand** (working state): whether Claude keeps a working state in the chats CLIDA starts. On by default; a change applies to chats started after it, and to a resumed chat after its next compaction (see above).
 - **Automatisch kompaktieren bei** (compact on its own at): the context size at which the CLI compacts on its own, its `autoCompactWindow` (what `/autocompact` sets in the CLI). *Automatisch* leaves it to the CLI, which tunes it per model; a fixed value can cost many tokens, above all when resuming long chats. For CLIs started or resumed after the change.
-- **Anweisungen für die Zusammenfassung** (instructions for the summary): what a compaction is to keep and leave out. CLIDA's own are filled in; *Standard* (default) brings them back, an empty field gives none. The hook reads them, and the language for its own, at each compaction, so a change applies to running chats too (those started since CLIDA had this).
+- **Anweisungen für die Zusammenfassung** (instructions for the summary): what a compaction is to keep and leave out. CLIDA's own are filled in; *Standard* (default) brings them back, an empty field gives none. The hook reads them, and the language for its own, at each compaction, so a change applies to running chats too (those started since CLIDA had this). With the working state off, only instructions of your own go along, and only to chats started after that.
+
+The tab **Funktionen** (features) switches what CLIDA does beyond its core (chats, search, folders, history, terminal, the changes view, notes, attachments) on and off. Off is off for the server too: it refuses the feature's requests, and nothing of it runs in the background. What does something on its own, without a click, that costs money, sends data out or changes the CLI is off by default, and so is a new feature while it is marked *experimentell* (experimental).
+
+| Feature | Default | Off |
+|---|---|---|
+| **Startseite** (start page) | on | the start page shows only *Neuer Chat*; the CLI's prompt history is not read for it |
+| **Tag mit Claude zusammenfassen** (sum up a day) | on (`claude -p`, on a click) | no button; summaries made before still show |
+| **Chats in Ordner einsortieren** (sort chats into folders) | on (`claude -p`, on a click) | no wand, and no sorting on its own either |
+| **Chats automatisch einsortieren** (sort chats on their own) | off | see Folders above |
+| **Arbeitsstand** (working state) | on | no system prompt lines, no hooks (see *Working state*) |
+| **Chats behalten** (keep chats) | on | no new hard links in `~/.clida/archive`, no offer for `cleanupPeriodDays`; the archive stays |
+| **Antwort-Helfer** (answer helpers) | on | no forms under Claude's last answer, no buttons on code blocks |
+| **Abzweigen** (fork) | on | no fork button |
+| **Dateien zurücksetzen** (restore files) | off, experimental | no restore button |
+| **Tickets und Merge Requests unter dem Kopf** | on | no chips under the header |
+| **Merge Requests (GitLab)** | on | no merge requests page, no state on a merge request's chip (a plain link), no review or approval; glab is not run for it |
+| **Worktrees** | on | no new worktrees and no worktrees page; a chat in one already can still merge and remove it |
+| **Committen und pushen** (commit and push) | on | the changes view only shows |
+| **Konnektoren** (connectors) | on | no connectors tab |
 
 The tab **Konnektoren** (connectors) lists the accesses Claude reaches other services with besides its own login, with what each may do. Tokens stay in the server; the page only gets names, scopes and dates.
 
@@ -244,7 +261,8 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
   - `memory.py` keeps each chat's working state and gives every CLI the arguments for it (`--append-system-prompt`, `--settings` with the hooks and the permission rule). `precompact.py` is the compaction hook, a script of its own run by the CLI, which always exits 0, as exit 2 would stop the compaction; it also holds the one answer to which file a chat uses (`state_key`), which the server and `permit.py`, the `PreToolUse` hook, use too.
   - `journal.py` gathers prompts and cost by day for the start page and builds what a day's summary sends to the CLI; `Desk.journal_summary` in `app.py` runs it.
   - `sorting.py` decides which folder a chat in none goes to: the rules, what goes to Claude for the rest, and reading its answer; `Desk._sort` in `app.py` runs it, for the sidebar's button and in a thread for automatic sorting.
-  - `library.py` (folders, archive, what sorting decided and which chats the user moved by hand), `notes.py`, `settings.py`, `ws.py` (WebSocket for the terminal).
+  - `settings.py` holds every setting with its allowed values and default, and `FEATURES`, the switches of the features tab; `web.py` refuses a switched-off feature's routes (`FEATURE_ROUTES`).
+  - `library.py` (folders, archive, what sorting decided and which chats the user moved by hand), `notes.py`, `ws.py` (WebSocket for the terminal).
 - `static/`: the frontend, plain JavaScript without a build step. `i18n.js` holds all texts in both languages. `tick.js` is a worker that times the status poll, so a minimized window still notices a session that waits.
 - `bin/clida`: the launcher, plain bash that also runs on macOS's bash 3.2.
 - `tests/`: unit tests, standard library only, run with `python3 -m unittest discover -s tests -t .`. They use a temporary folder for `~/.clida` and `~/.claude` and start no real CLI.
@@ -257,6 +275,17 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
 3. Texts in `static/i18n.js`.
 
 A new color theme is one block in `static/themes.css`, its name in `THEMES` (`static/app.js`) and its id in `SCHEMA`.
+
+### Adding a feature
+
+Not everyone wants every feature, so each one beyond the core gets a switch in the features tab:
+
+1. Its name and default in `FEATURES` (`clida/settings.py`). **A new feature starts off**, and its name goes into `EXPERIMENTAL` (`static/app.js`), which marks it *experimentell*. Once it has proved itself, it may default to on, unless it does something on its own, without a click, that costs money, sends data out or changes the CLI: that stays off.
+2. Its routes in `FEATURE_ROUTES` (`clida/web.py`), so the server refuses them while it is off. Work the server does on its own (a thread, a hook) asks the setting itself.
+3. Its name in `features` and in a group of `FEATURES` (`static/app.js`). Its controls get the class `f-<name>`, with a rule in the block of `[data-off~=…]` in `static/app.css`; what would load data on its own asks `feature('<name>')` first.
+4. Its label and hint (`feat.<name>`, `feat.<name>Hint`) in `static/i18n.js`, in both languages, and a row in the table under *Settings* above.
+
+One switch per feature, not per button: each switch doubles the combinations nobody tests.
 
 ### Security
 

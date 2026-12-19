@@ -298,13 +298,14 @@ class Memory:
 
     # -- what a CLI gets --------------------------------------------------------------------
 
-    def cli_args(self, session_id: str, since: float, state: bool = True, named=None) -> tuple:
+    def cli_args(self, session_id: str, since: float, state: bool = True, named=None, instructions: bool = False) -> tuple:
         """What a CLI that starts now on session_id gets (see the module): its arguments, and its
-        settings, which go into the CLI's one --settings (see Terminals.start). The hooks come in
-        any case, the compact one for the compact instructions; the working state only with state.
-        named: the key of the working state the chat's recorded system prompt names, which the CLI
-        goes on sending: switched off, Claude may still keep its own file until the next
-        compaction, without being asked each time."""
+        settings, which go into the CLI's one --settings (see Terminals.start). With state, the
+        working state and all its hooks. Without, no hook at all, unless instructions (the user's
+        own for the summary): then the compaction hook alone, which hands them over. named: the key
+        of the working state the chat's recorded system prompt names, which the CLI goes on
+        sending: switched off, Claude may still keep its own file until the next compaction,
+        without being asked each time (a permission rule, no hook)."""
         key = self.key_for(session_id)
         path = str(DIR / f"{key}.md")
 
@@ -312,17 +313,19 @@ class Memory:
             return " ".join(shlex.quote(part) for part in (sys.executable, "-I", str(script), *args))
         launched = key if state else "-"
         compact = command(HOOK, str(DIR), launched, f"{since:.0f}", tr("de", "en"), session_id, str(SETTINGS_FILE))
+        # "//" starts an absolute path in a rule; Edit covers Write too. Also with hooks turned off
+        # by the user, the file the CLI starts with needs no asking.
+        allow = {"permissions": {"allow": [f"Read(/{path})", f"Edit(/{path})"]}}
+        if not state:
+            settings = {"hooks": {"PreCompact": [{"hooks": [{"type": "command", "command": compact, "timeout": 10}]}]}} \
+                if instructions else {}
+            return [], {**settings, **allow} if named == key else settings
         permit = command(PERMIT, str(DIR), launched, f"{since:.0f}")
         settings = {"hooks": {
             "PreCompact": [{"hooks": [{"type": "command", "command": compact, "timeout": 10}]}],
             "PreToolUse": [{"matcher": "Read|Edit|Write|MultiEdit",
                             "hooks": [{"type": "command", "command": permit, "timeout": 10}]}],
         }}
-        # "//" starts an absolute path in a rule; Edit covers Write too. Also with hooks turned off
-        # by the user, the file the CLI starts with needs no asking.
-        allow = {"permissions": {"allow": [f"Read(/{path})", f"Edit(/{path})"]}}
-        if not state:
-            return [], {**settings, **allow} if named == key else settings
         # After a compaction, the state into the new context: the same script, told by the CLI's JSON;
         # and the subagents' reports, word for word, in budgets of their own (more hooks).
         settings["hooks"]["SessionStart"] = [{"matcher": "compact", "hooks": [

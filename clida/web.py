@@ -102,6 +102,42 @@ ROUTES = [(method, re.compile(pattern + r"\Z"), name) for method, pattern, name 
     ("POST", rf"/api/terminals/{SID}/prompt", "send_prompt"),
     ("GET", rf"/ws/terminals/{SID}", "attach"),
 ]]
+
+# The routes of features the settings switch off (settings.FEATURES): refused while one they need is
+# off. Those that finish what was begun stay: a chat's worktree can still be merged and removed, an
+# archived chat still be resumed.
+FEATURE_ROUTES = {
+    "journal_month": ("startPage",),
+    "journal_day": ("startPage",),
+    "journal_summary": ("startPage", "standupSummary"),
+    "sort_chats": ("sortChats",),
+    "retention": ("keepChats",),
+    "set_retention": ("keepChats",),
+    "mr_state": ("gitlab",),
+    "mr_inbox": ("gitlab",),
+    "mr_action": ("gitlab",),
+    "branches": ("worktrees",),
+    "fetch_branches": ("worktrees",),
+    "add_worktree": ("worktrees",),
+    "repos": ("worktrees",),
+    "worktree_list": ("worktrees",),
+    "worktree_remove": ("worktrees",),
+    "worktree_pull": ("worktrees",),
+    "worktree_size": ("worktrees",),
+    "commit": ("commitPush",),
+    "push": ("commitPush",),
+    "fork": ("fork",),
+    "rewind_files": ("restoreFiles",),
+    "connectors": ("connectors",),
+    "connector_action": ("connectors",),
+}
+
+
+def feature_off(settings: dict, route: str):
+    """The feature switched off that the route needs, or None."""
+    return next((name for name in FEATURE_ROUTES.get(route, ()) if settings.get(name) == "off"), None)
+
+
 mimetypes.add_type("text/javascript", ".mjs")
 
 LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>CLIDA</title>
@@ -171,6 +207,10 @@ class Handler(BaseHTTPRequestHandler):
             for route_method, pattern, name in ROUTES:
                 match = pattern.match(url.path)
                 if match and route_method == method:
+                    off = feature_off(self.desk.settings.snapshot(), name)
+                    if off:
+                        raise HttpError(409, tr("In den Einstellungen ausgeschaltet (Funktionen): ",
+                                                "Switched off in the settings (features): ") + off, code="feature_off")
                     return getattr(self, "route_" + name)(**match.groupdict())
             # The code tells the page that this server runs older code than the page itself.
             self._send_json(404, {"error": tr("Nicht gefunden", "Not found"), "code": "no_route"})

@@ -131,7 +131,8 @@ def _user_text(entry: dict):
 
 
 class Index:
-    def __init__(self):
+    def __init__(self, keeping=lambda: True):
+        self._keeping = keeping  # whether a scan keeps the transcripts in the archive (setting keepChats)
         self._lock = threading.Lock()
         self._files = {}  # path -> info dict
         self._by_id = {}
@@ -156,6 +157,7 @@ class Index:
         """Refresh from disk and return all sessions that contain a conversation."""
         with self._lock:
             seen = set()
+            keeping = self._keeping()
             for path, project in transcript_files():
                 key = str(path)
                 seen.add(key)
@@ -163,7 +165,7 @@ class Index:
                     st = path.stat()
                 except OSError:
                     continue
-                if not is_kept(key):
+                if keeping and not is_kept(key):
                     try:
                         keep(path, st)
                     except OSError:

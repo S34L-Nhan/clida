@@ -11,6 +11,27 @@ import threading
 from . import STATE_DIR, storage
 
 SETTINGS_FILE = STATE_DIR / "settings.json"
+SWITCH = ("on", "off")
+
+# What the settings' features tab switches on and off, with its default. Off holds for the server
+# too: web.py refuses the feature's routes (FEATURE_ROUTES), the window hides its controls (FEATURES
+# in static/app.js). Off by default is what does on its own, without a click, what costs money,
+# sends data out or changes the CLI; and a new feature, as experimental, until it has proved itself.
+FEATURES = {
+    "startPage": "on",       # the start page's calendar, month and day (journal.py)
+    "standupSummary": "on",  # "Mit Claude zusammenfassen" on the start page: claude -p, on a click
+    "sortChats": "on",       # the sidebar's wand (sorting.py): claude -p for what no rule places, on a click
+    "keepChats": "on",       # hard links of all transcripts in ~/.clida/archive, so the CLI's cleanup cannot take them
+    "refChips": "on",        # the tickets, merge requests and Sentry issues a chat names, as chips under its header
+    "gitlab": "on",          # merge requests through glab: the page, the chips' state, review and approval
+    "worktrees": "on",       # a chat in a worktree of its own: new, moved there later, the worktrees page
+    "commitPush": "on",      # committing and pushing from the changes view
+    "fork": "on",            # a new chat from a message of the history
+    "restoreFiles": "off",   # files back to before a prompt: an option of the CLI that is not documented
+    "answerHelpers": "on",   # forms under Claude's last answer, buttons on code blocks
+    "connectors": "on",      # the settings' connectors tab: renews and revokes tokens
+}
+
 SCHEMA = {
     "language": {"choices": ("de", "en"), "default": "de"},
     "theme": {"choices": ("system", "light", "dark", "solarized-light", "solarized-dark", "catppuccin-latte",
@@ -19,14 +40,15 @@ SCHEMA = {
     "notifications": {"choices": ("all", "waiting", "off"), "default": "all"},
     # Chats begun from the time it is switched on go into one of the user's folders after their first
     # answer (sorting.py; Claude decides what no rule does, which costs a little). Off: only the button.
-    "autoSort": {"choices": ("on", "off"), "default": "off"},
+    "autoSort": {"choices": SWITCH, "default": "off"},
     # Claude keeps a working state per chat, through compactions (memory.py); for CLIs started from now on.
-    "workingState": {"choices": ("on", "off"), "default": "on"},
+    "workingState": {"choices": SWITCH, "default": "on"},
     # The CLI's autoCompactWindow for the CLIs CLIDA starts: "auto", or the tokens it compacts at.
     "autoCompact": {"choices": ("auto", "100000", "150000", "200000", "300000", "500000", "1000000"), "default": "auto"},
     # What a compaction's summary is to keep, for the PreCompact hook (precompact.py reads it from
     # this file at each compaction). None: CLIDA's own, in the language set; "": none.
     "compactInstructions": {"text": 4000, "default": None},
+    **{key: {"choices": SWITCH, "default": default} for key, default in FEATURES.items()},
 }
 
 _language = "de"  # what tr() answers in; read by every request thread

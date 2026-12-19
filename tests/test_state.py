@@ -200,9 +200,11 @@ class CliArgs(unittest.TestCase):
         self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Read|Edit|Write|MultiEdit")
         self.assertIn("permit.py", hooks["PreToolUse"][0]["hooks"][0]["command"])
         off_args, off = self.m.cli_args(chat, time.time(), state=False)
-        self.assertEqual(off_args, [])
+        self.assertEqual((off_args, off), ([], {}), "switched off: no hook at all")
         self.assertIsNone(memory.launch_key(off_args))
-        self.assertIn(" - ", off["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+        _, own = self.m.cli_args(chat, time.time(), state=False, instructions=True)
+        self.assertEqual(list(own["hooks"]), ["PreCompact"], "the user's own instructions: the compaction hook alone")
+        self.assertIn(" - ", own["hooks"]["PreCompact"][0]["hooks"][0]["command"])
 
 
 if __name__ == "__main__":
