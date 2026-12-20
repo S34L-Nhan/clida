@@ -12,10 +12,10 @@ The field *Einstellungen durchsuchen* (search settings) above the areas looks th
 
 ## General
 
+The area **Allgemein** (general) holds the modules General, Compaction, [Voice input](#voice-input) (while it is on) and Appearance.
+
 - **Sprache** (language): German or English. Claude still answers in the language you write in.
 - **Benachrichtigungen** (notifications): while CLIDA is not in front, a system notification when a session waits for you, and by default also when one is done. A click on it opens the chat. They need a CLI that reports its state (any recent one). The browser asks on your first click whether CLIDA may show them (a dismissed question comes again a few times); on Windows they appear in the notification center (unless Focus Assist holds them back).
-- **Farbschema** (color theme): System, light, dark, Solarized, Catppuccin, Nord, Dracula, Gruvbox and Tokyo Night. It colors the terminal too. Set the CLI's own theme once with `/theme` to *Auto (match terminal)*.
-- **Diff-Farben** (diff colors): how strongly added and removed lines are tinted, from subtle to very strong. Comments and selected lines have their own color.
 
 ## Compaction
 
@@ -23,6 +23,13 @@ Under **Kompaktierung** (compaction), see [Working state](working-state.md):
 
 - **Automatisch kompaktieren bei** (compact on its own at): the context size at which the CLI compacts on its own, its `autoCompactWindow` (what `/autocompact` sets in the CLI). *Automatisch* leaves it to the CLI, which tunes it per model; a fixed value can cost many tokens, above all when resuming long chats. For CLIs started or resumed after the change.
 - **Anweisungen für die Zusammenfassung** (instructions for the summary): what a compaction is to keep and leave out. CLIDA's own are filled in; *Standard* (default) brings them back, an empty field gives none. The hook reads them, and the language for its own, at each compaction, so a change applies to running chats too (those started since CLIDA had this). With the working state off, only instructions of your own go along, and only to chats started after that.
+
+## Appearance
+
+Under **Darstellung** (appearance):
+
+- **Farbschema** (color theme): *System* (light or dark as the operating system is), light and dark, and Solarized Light and Dark, Catppuccin Latte and Mocha, Nord, Dracula, Gruvbox Dark and Tokyo Night. It colors the terminal too. Set the CLI's own theme once with `/theme` to *Auto (match terminal)*.
+- **Diff-Farben** (diff colors): how strongly added and removed lines are tinted in the changes view, from subtle to vivid. Comments and selected lines have their own color.
 
 ## Features
 

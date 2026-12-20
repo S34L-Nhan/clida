@@ -93,8 +93,9 @@ The start page shows what was done with Claude on which day, for the daily stand
 | **[Notes](docs/features.md#notes)** | Private notes on a chat or on a message. Claude never sees them. |
 | **[Working state](docs/working-state.md)** | Claude keeps a short file on where the work stands, and gets it back after each compaction. |
 | **[Attachments](docs/features.md#attachments)** | Paste screenshots, drop files or folders on the terminal. |
+| **[Color themes](docs/settings.md#appearance)** | System, light and dark, and Solarized, Catppuccin, Nord, Dracula, Gruvbox and Tokyo Night; the terminal takes the theme's colors too. How strongly diffs are tinted, from subtle to vivid. |
 | **[Voice input](docs/voice.md)** | Dictate to a chat: tap a hotkey that works anywhere in Windows (or a chat's microphone button), speak, pause. whisper.cpp recognizes German and English on this machine; rules take out *äh* and stutters and put your own terms right, Claude smooths the rest and resolves "no, wait" if you want. Then a preview to check, a countdown, or straight into the chat. Choose the microphone; a calibration from sentences read aloud proposes pause, model and terms. Off by default, experimental. |
-| **[Settings](docs/settings.md)** | One window: the areas on the left with their categories, modules that open and close, and one search over all settings, shortcuts and connectors. Language, notifications, color themes, diff colors, compaction and voice input. Every feature beyond the core can be switched off. |
+| **[Settings](docs/settings.md)** | One window: the areas on the left with their categories, modules that open and close, and one search over all settings, shortcuts and connectors. Language, notifications, appearance, compaction and voice input. Every feature beyond the core can be switched off. |
 
 ## Commands
 
@@ -150,7 +151,7 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
 |---|---|
 | [Features](docs/features.md) | Every feature in detail: chats, the history, answering Claude, forks, the changes view, worktrees, merge requests, the start page, notes, attachments |
 | [Working state](docs/working-state.md) | How Claude's notes on the work survive a compaction, and what CLIDA gives each CLI for it |
-| [Settings](docs/settings.md) | The settings window and its search, language, themes, compaction, the features you can switch off, voice input, connectors, keyboard shortcuts |
+| [Settings](docs/settings.md) | The settings window and its search, language, notifications, compaction, color themes and diff colors, the features you can switch off, voice input, connectors, keyboard shortcuts |
 | [Voice input](docs/voice.md) | Dictating to a chat: setting it up, the hotkey, sending, the microphone, cleaning, models and terms, calibrating, privacy, when something does not work |
 | [For developers](docs/development.md) | Layout of the code, adding a setting or a feature, security, where CLIDA keeps its data |
 
