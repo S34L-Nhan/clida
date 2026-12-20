@@ -410,6 +410,40 @@ class Endpoint(unittest.TestCase):
         self.assertIsInstance(before, bool)
 
 
+class Trim(Base):
+    """The quiet before and after the speech is not transcribed: whisper took German for English
+    after a second or two of it (the user's first test: "Open the data, read me ...")."""
+
+    def send(self, *chunks):
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        for seq, chunk in enumerate(chunks):
+            self.core.audio(uid, seq, chunk)
+        self.core.hotkey("up")
+        self.core.rec_ended(uid, len(chunks))
+        return self.engine.calls[-1][0] / P.BYTES_PER_SECOND
+
+    def test_quiet_around_speech_goes(self):
+        seconds = self.send(*([QUIET] * 20 + [SPEECH] * 10 + [QUIET] * 12))
+        self.assertAlmostEqual(seconds, 0.3 + 1.0 + 0.4, places=2)
+
+    def test_speech_from_the_start_is_untouched(self):
+        self.assertAlmostEqual(self.send(*[SPEECH] * 15), 1.5, places=2)
+
+    def test_a_soft_beginning_is_kept(self):
+        soft = tone(0.1, 400)  # about -38 dBFS, far above the quiet room
+        seconds = self.send(*([QUIET] * 10 + [soft] * 3 + [SPEECH] * 8 + [QUIET] * 2))
+        self.assertAlmostEqual(seconds, 0.3 + 1.1 + 0.2, places=2)
+
+    def test_digital_silence_before(self):
+        seconds = self.send(*([b"\0" * FRAME] * 15 + [SPEECH] * 10))
+        self.assertAlmostEqual(seconds, 0.3 + 1.0, places=2)
+
+    def test_span_of_nothing(self):
+        self.assertEqual(C.speech_span([]), (0, 0))
+        self.assertEqual(C.speech_span([(3200, -70.0)] * 5), (0, 16000), "all quiet: kept whole (then 'silent')")
+
+
 class Tapped(Base):
     def setUp(self):
         super().setUp()

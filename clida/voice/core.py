@@ -119,10 +119,41 @@ class Endpointer:
         return self.heard and self.quiet >= self.silence - 1e-9
 
 
+TRIM_QUIET = 8.0  # dB above the room's noise that still count as quiet, at a recording's ends
+TRIM_LEAD = 0.3  # seconds of quiet kept before the speech
+TRIM_TAIL = 0.4  # and after it
+
+
+def speech_span(levels: list) -> tuple:
+    """The bytes of a recording to transcribe, as (start, end): without the quiet before and after
+    the speech, but a little of it. levels: (bytes, dBFS) of each frame. Whisper decides the language
+    on the first seconds: a second or two of quiet there (tapped, then a moment to gather) and it
+    takes German for English, and translates. Quiet is what is near the recording's noise floor, so
+    a soft first word is not cut."""
+    total = sum(n for n, _ in levels)
+    if not levels:
+        return 0, total
+    ordered = sorted(db for _, db in levels)
+    noise = ordered[len(ordered) // 20]  # near the quietest, without a stray empty buffer
+    quiet = [db < noise + TRIM_QUIET for _, db in levels]
+    if all(quiet):
+        return 0, total
+    offsets, at = [], 0
+    for n, _ in levels:
+        offsets.append(at)
+        at += n
+    first = quiet.index(False)
+    last = len(quiet) - 1 - quiet[::-1].index(False)
+    start = max(0, offsets[first] - int(TRIM_LEAD * P.BYTES_PER_SECOND))
+    end = min(total, offsets[last] + levels[last][0] + int(TRIM_TAIL * P.BYTES_PER_SECOND))
+    return start - start % P.SAMPLE_BYTES, end - end % P.SAMPLE_BYTES
+
+
 class Utterance:
     def __init__(self, uid: int, source: str, now: float, limit: int, endpoint: Endpointer = None):
         self.id, self.source, self.began, self.limit = uid, source, now, limit
         self.endpoint = endpoint  # tapped: ends by itself at a pause
+        self.levels = []  # (bytes, dBFS) of each frame kept
         self.pcm = bytearray()
         self.next_seq = 0
         self.confirmed = False  # the bridge said rec.started
@@ -290,8 +321,11 @@ class VoiceCore:
             utt.next_seq += 1
             utt.confirmed = True
             room = utt.limit - len(utt.pcm)
-            utt.pcm += pcm[:max(0, room)]
+            kept = pcm[:max(0, room)]
+            utt.pcm += kept
             level = level_dbfs(pcm)
+            if kept:
+                utt.levels.append((len(kept), level))
             utt.loudest = max(utt.loudest, level)
             now = self._clock()
             if now - self._last_level >= LEVEL_EVERY:
@@ -469,8 +503,10 @@ class VoiceCore:
             return self._tell_error("silent")
         values = self._settings()
         language = values.get("voiceLanguage", "auto")
+        start, end = speech_span(utt.levels)
+        pcm = bytes(utt.pcm[start:end]) if end - start >= MIN_SECONDS * P.BYTES_PER_SECOND else bytes(utt.pcm)
         try:
-            heard = self._engine.transcribe(bytes(utt.pcm), language, values.get("voiceVocabulary") or "")
+            heard = self._engine.transcribe(pcm, language, values.get("voiceVocabulary") or "")
         except EngineMissing as e:
             return self._tell_error("engine_missing", str(e))
         except EngineError as e:
