@@ -195,6 +195,16 @@ def serve_window(sock, core):
                 core.button(msg["state"])
             elif kind == "cancel":
                 core.cancel()
+            elif kind == "calib.start":
+                core.calib_start(msg.get("own", []))
+            elif kind == "calib.expect":
+                core.calib_expect(msg["index"])
+            elif kind == "calib.analyze":
+                core.calib_analyze(msg.get("models", []))
+            elif kind == "calib.cancel":
+                core.calib_cancel()
+            elif kind == "calib.download":
+                core.calib_download(msg["model"])
             elif kind == "ping":
                 feed.deliver(P.message("pong"))
     except P.ProtocolError as e:

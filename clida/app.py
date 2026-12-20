@@ -25,6 +25,7 @@ from .notes import BODY_MAX, PREVIEW_MAX, Notes
 from .search import Search
 from .settings import Settings, blocked_by, effective, feature_table, tr
 from .terminals import UPLOADS, Terminals, child_env
+from .voice import install as voice_install
 from .voice import launch as voice_launch
 from .voice.cleanup import Cleaner
 from .voice.core import VoiceCore
@@ -162,7 +163,9 @@ class Desk:
         # Voice input (clida/voice): the core, its whisper.cpp worker, and the host bridge it starts.
         self.voice_engine = Engine(self.settings.snapshot)
         self.voice = VoiceCore(self.settings.snapshot, self.voice_engine, Cleaner(claude, NO_TOOLS),
-                               store=self._store_voice_setting)
+                               store=self._store_voice_setting,
+                               engine_for=lambda model: Engine(lambda: {"voiceModel": model}, idle=None),
+                               download=voice_install.fetch_model)
         self.voice_bridge = voice_launch.Launcher(self.settings.snapshot, self.voice.bridge_connected)
         self._status_seq = itertools.count(1)
         self._rewinding = set()  # chats whose files the CLI is putting back now

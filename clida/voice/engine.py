@@ -75,6 +75,8 @@ class Engine:
     """settings: returns the settings' values (voiceModel names the model)."""
 
     def __init__(self, settings, binary=None, models=None, idle=IDLE, popen=subprocess.Popen):
+        """idle: seconds without a recording until the worker ends; None for an engine used once
+        and stopped (the calibration's), which then needs no thread watching it."""
         self._settings = settings
         self._bin = binary or BIN
         self._models = models or MODELS_DIR
@@ -86,7 +88,8 @@ class Engine:
         self._model = None  # the model the running worker holds
         self._ids = itertools.count(1)
         self._used = time.monotonic()
-        threading.Thread(target=self._reap, name="voice-engine-idle", daemon=True).start()
+        if idle:
+            threading.Thread(target=self._reap, name="voice-engine-idle", daemon=True).start()
 
     # -- what is there ----------------------------------------------------------------------
 
@@ -104,6 +107,11 @@ class Engine:
         if not (self._models / VAD[0]).is_file():
             out.append(VAD[0])
         return out
+
+    def models(self) -> list:
+        """The models to choose from, and which are there."""
+        return [{"name": name, "installed": (self._models / file).is_file(), "size": size}
+                for name, (file, _, size) in MODELS.items()]
 
     def status(self) -> dict:
         proc = self._proc

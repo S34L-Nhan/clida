@@ -25,7 +25,7 @@ import time
 import traceback
 
 from ..settings import effective, tr
-from . import HOME, vocabulary
+from . import HOME, calibrate, vocabulary
 from . import protocol as P
 
 MIN_SECONDS = 0.35  # shorter is a tap, not speech: dropped
@@ -173,9 +173,14 @@ class VoiceCore:
     recording (a thread; tests run it at once). store(changes) saves settings the bridge chose (its
     microphone menu)."""
 
-    def __init__(self, settings, engine, cleaner, clock=time.monotonic, spawn=None, store=None):
+    def __init__(self, settings, engine, cleaner, clock=time.monotonic, spawn=None, store=None, engine_for=None,
+                 download=None):
         self._settings = settings
         self._store = store
+        self._engine_for = engine_for  # model -> an engine used once (the calibration's comparison)
+        self._download = download  # (model, progress) -> fetches a model (the calibration's)
+        self._calibration = None  # a calibration under way: recordings go to it (calibrate.py)
+        self._calibrating = threading.Lock()  # one analysis or download at a time
         self._engine = engine
         self._cleaner = cleaner
         self._clock = clock
@@ -372,6 +377,105 @@ class VoiceCore:
                     self._stop()
         self._flush()
 
+    # -- the calibration (calibrate.py) ------------------------------------------------------
+
+    def calib_start(self, own: list):
+        """Begin a calibration: from now on recordings are for its sentences, not the preview."""
+        with self._lock:
+            self._calibration = calibrate.Calibration(own)
+            self._event(self._calib_state())
+        self._flush()
+
+    def calib_expect(self, index: int):
+        with self._lock:
+            if self._calibration is not None and 0 <= index < len(self._calibration.sentences):
+                self._calibration.expected = index
+
+    def calib_cancel(self):
+        """The calibration's end: its recordings are dropped."""
+        with self._lock:
+            self._calibration = None
+            self._event(P.message("calib.state", active=False))
+        self._flush()
+
+    def calib_analyze(self, models: list):
+        cal = self._calibration
+        if cal is None or self._engine_for is None or not cal.done():
+            return self._tell(P.message("calib.error", code="nothing"))
+        if not self._calibrating.acquire(blocking=False):
+            return
+        installed = {m["name"] for m in self._models() if m["installed"]}
+        wanted = [m for m in models if m in installed]
+
+        def run():
+            try:
+                report = cal.analyze(self._engine_for, wanted, self._settings(),
+                                     lambda step, done, total: self._tell(P.message("calib.progress", step=step, done=done, total=total)))
+                self._tell(P.message("calib.report", report=report))
+            except Exception as e:
+                traceback.print_exc()
+                self._tell(P.message("calib.error", code="failed", message=str(e)))
+            finally:
+                self._calibrating.release()
+        self._spawn(run)
+
+    def calib_download(self, model: str):
+        if self._download is None or model not in {m["name"] for m in self._models()}:
+            return
+        if not self._calibrating.acquire(blocking=False):
+            return
+
+        def run():
+            try:
+                self._download(model, lambda got, size: self._tell(P.message("calib.download", model=model, got=got, size=size)))
+                with self._lock:
+                    self._event(self._calib_state())
+                self._flush()
+            except Exception as e:
+                self._tell(P.message("calib.error", code="download", message=str(e)))
+            finally:
+                self._calibrating.release()
+        self._spawn(run)
+
+    def _models(self) -> list:
+        try:
+            return self._engine.models()
+        except Exception:
+            return []
+
+    def _calib_state(self) -> dict:
+        cal = self._calibration
+        return P.message("calib.state", active=True, sentences=cal.sentences, takes=cal.done(), expected=cal.expected,
+                         models=self._models(), model=self._settings().get("voiceModel") or "small")
+
+    def _calib_take(self, utt: Utterance):
+        """A recording for the calibration: kept, and what the model in use heard shown at once."""
+        try:
+            if utt.seconds < MIN_SECONDS:
+                return self._tell(P.message("notice", code="too_short"))
+            with self._lock:
+                cal = self._calibration
+                index = cal.take(bytes(utt.pcm), utt.levels) if cal is not None else None
+            if index is None:
+                return  # the calibration was dropped while this was recorded
+            start, end = speech_span(utt.levels)
+            values = self._settings()
+            heard = None
+            try:
+                heard = self._engine.transcribe(bytes(utt.pcm[start:end]), "auto",
+                                                vocabulary.prompt(values.get("voiceVocabulary"),
+                                                                  values.get("voiceDevWords", "on") == "on")).get("text", "").strip()
+            except Exception:
+                traceback.print_exc()
+            self._tell(P.message("calib.take", index=index, seconds=round(utt.seconds, 1), heard=heard,
+                                 pause=calibrate.pauses(utt.levels)))
+        finally:
+            with self._lock:
+                if self._phase == "processing":
+                    self._phase = "idle"
+                    self._event(self._state())
+            self._flush()
+
     def settings_changed(self):
         """The settings changed: a bridge gets its new config, or is sent away if voice is off now."""
         with self._lock:
@@ -421,6 +525,8 @@ class VoiceCore:
                 endpoint = Endpointer(float(self._settings().get("voiceSilence") or 1.2))
             except ValueError:
                 endpoint = Endpointer(1.2)
+            if self._calibration is not None:
+                endpoint = Endpointer(3.0)  # the calibration measures the pauses: none may end it
         self._utt = Utterance(uid, source, self._clock(), MAX_SECONDS * P.BYTES_PER_SECOND, endpoint)
         self._phase = "recording"
         self._to_bridge(P.message("rec.start", id=uid))
@@ -437,7 +543,7 @@ class VoiceCore:
         utt, self._utt = self._utt, None
         self._phase = "processing"
         self._event(self._state())
-        self._outbox.append(("process", utt))
+        self._outbox.append(("calib" if self._calibration is not None else "process", utt))
 
     def _drop(self, code: str):
         """A recording that cannot be finished (the bridge went): gone, and the user is told."""
@@ -476,6 +582,8 @@ class VoiceCore:
                             deliver(item[1])
                     elif kind == "process":
                         self._spawn(self._process, item[1])
+                    elif kind == "calib":
+                        self._spawn(self._calib_take, item[1])
                     elif kind == "warm":
                         self._engine.warm()
                 except OSError:

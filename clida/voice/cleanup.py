@@ -128,6 +128,22 @@ def remove_repeats(text: str) -> str:
     return " ".join(tokens)
 
 
+def remove_loops(text: str) -> str:
+    """A sentence whisper wrote again and again (large models loop on short recordings: "Ja, mach
+    weiter. Ja, mach weiter."), once; and a start of one again at the end, cut off, gone."""
+    pieces = [p for p in re.split(r"(?<=[.!?])\s+", text.strip()) if p]
+    kept = []
+    for n, piece in enumerate(pieces):
+        words = [_norm(t) for t in piece.split()]
+        if kept and words == [_norm(t) for t in kept[-1].split()]:
+            continue
+        last = n == len(pieces) - 1 and not piece.endswith((".", "!", "?"))
+        if last and kept and any([_norm(t) for t in k.split()][:len(words)] == words for k in kept):
+            continue
+        kept.append(piece)
+    return " ".join(kept)
+
+
 def tidy(text: str) -> str:
     text = re.sub(r"\s+([,.;:!?…])", r"\1", text)
     text = re.sub(r",\s*(?=[,.;:!?])", "", text)  # a comma left before other punctuation
@@ -139,7 +155,7 @@ def tidy(text: str) -> str:
 def rules(text: str, language: str) -> str:
     """The text without noise tags, hesitation sounds and stutters."""
     text = NOISE_TAG.sub(" ", text)
-    return tidy(remove_repeats(remove_fillers(text, language)))
+    return tidy(remove_repeats(remove_fillers(remove_loops(text), language)))
 
 
 def plausible(before: str, after: str) -> str:

@@ -1440,3 +1440,19 @@ button.day-chat-title:hover { color: var(--accent); text-decoration: underline; 
 .voice-mics-item { display: block; width: 100%; padding: 6px 10px 6px 26px; border: none; border-radius: 6px; background: transparent; color: var(--text); text-align: left; cursor: pointer; position: relative; }
 .voice-mics-item:hover { background: var(--hover); }
 .voice-mics-item.on::before { content: "✓"; position: absolute; left: 9px; color: var(--accent); }
+
+/* The calibration of voice input (openCalibration in voice.js). */
+.dialog.voice-calib { width: min(720px, calc(100vw - 32px)); }
+.voice-calib-body { max-height: 65vh; overflow-y: auto; }
+.voice-calib-count { color: var(--muted); font-size: 12.5px; margin: 0; }
+.voice-calib-sentence { font-size: 18px; line-height: 1.5; margin: 8px 0 12px; }
+.voice-calib-how { display: flex; align-items: center; gap: 10px; }
+.voice-calib-heard { padding: 8px 10px; border-radius: 8px; background: var(--bg); font-size: 13px; }
+.dialog .voice-calib-model, .dialog .voice-calib-proposal { display: flex; align-items: center; gap: 8px; font-weight: 400; margin: 8px 0; }
+.dialog .voice-calib input[type="checkbox"] { width: auto; height: auto; margin: 0; accent-color: var(--accent); }
+.voice-calib-section h3 { margin: 16px 0 6px; font-size: 14px; }
+.voice-calib-section p { margin: 4px 0; }
+.voice-calib-table { border-collapse: collapse; font-size: 13px; }
+.voice-calib-table th, .voice-calib-table td { padding: 4px 14px 4px 0; text-align: left; }
+.voice-calib-pair { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.voice-calib-pair.wrong > div:last-child { color: color-mix(in srgb, var(--danger) 70%, var(--text)); }

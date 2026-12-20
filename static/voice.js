@@ -98,6 +98,14 @@ function handle(msg) {
     case 'notice':
       lent.toast(t(`voice.notice.${msg.code}`));
       break;
+    case 'calib.state':
+    case 'calib.take':
+    case 'calib.progress':
+    case 'calib.report':
+    case 'calib.error':
+    case 'calib.download':
+      calibEvent(msg);
+      break;
   }
 }
 
@@ -547,4 +555,241 @@ function closePreview() {
   voice.ui.preview.hidden = true;
   voice.ui.area.value = '';
   voice.ui.raw.open = false;
+}
+
+
+// ---- calibration (clida/voice/calibrate.py) -------------------------------------------------
+// The user reads sentences CLIDA knows; CLIDA measures the microphone, the pauses, the words whisper
+// gets wrong, the language and each installed model, and proposes settings to tick. Steps: own
+// sentences, reading one by one, the models to compare, the measuring, the report.
+
+const calib = { dialog: null, state: null, index: 0, takes: {}, report: null, step: 'intro', progress: null, downloads: {} };
+
+export function openCalibration() {
+  const s = voice.state;
+  if (!s?.bridge?.connected) return lent.toast(t('voice.bridgeOffline'));
+  if (!s.engine?.installed) return lent.toast(t('voice.engineMissing'));
+  if (!calib.dialog) buildCalibration();
+  Object.assign(calib, { state: null, index: 0, takes: {}, report: null, step: 'intro', progress: null, downloads: {} });
+  renderCalibration();
+  calib.dialog.showModal();
+}
+
+function buildCalibration() {
+  const dialog = lent.el('dialog', 'dialog settings voice-calib');
+  dialog.addEventListener('close', () => send({ type: 'calib.cancel' }));
+  document.body.append(dialog);
+  calib.dialog = dialog;
+}
+
+function calibEvent(msg) {
+  if (!calib.dialog?.open) return;
+  if (msg.type === 'calib.state') {
+    if (!msg.active) return;
+    calib.state = msg;
+    if (calib.step === 'starting') calib.step = 'read';
+  } else if (msg.type === 'calib.take') {
+    calib.takes[msg.index] = msg;
+  } else if (msg.type === 'calib.progress') {
+    calib.progress = msg;
+  } else if (msg.type === 'calib.report') {
+    calib.report = msg.report;
+    calib.step = 'report';
+  } else if (msg.type === 'calib.error') {
+    lent.toast(msg.code === 'nothing' ? t('voice.calib.nothing') : `${t('voice.calib.failed')} ${msg.message || ''}`);
+    if (calib.step === 'measuring') calib.step = 'models';
+  } else if (msg.type === 'calib.download') {
+    calib.downloads[msg.model] = msg.got >= msg.size ? 'done' : Math.round((msg.got / msg.size) * 100);
+  }
+  renderCalibration();
+}
+
+function renderCalibration() {
+  const { el } = lent;
+  const d = calib.dialog;
+  const head = el('h2', '', t('voice.calib.title'));
+  const body = el('div', 'voice-calib-body');
+  const foot = el('div', 'dialog-actions');
+  const button = (text, primary, onclick) => {
+    const b = el('button', primary ? 'btn primary' : 'btn', text);
+    b.onclick = onclick;
+    foot.append(b);
+    return b;
+  };
+  const close = () => d.close();
+
+  if (calib.step === 'intro' || calib.step === 'starting') {
+    body.append(el('p', 'settings-hint', t('voice.calib.intro')));
+    const label = el('label', '', t('voice.calib.own'));
+    const area = el('textarea', 'settings-area');
+    area.rows = 4;
+    area.placeholder = t('voice.calib.ownPlaceholder');
+    area.value = lent.setting('voiceOwnSentences') || '';
+    area.onkeydown = (ev) => ev.stopPropagation();
+    body.append(label, area);
+    button(t('cancel'), false, close);
+    button(t('voice.calib.begin'), true, async () => {
+      const own = area.value.split('\n').map((line) => line.trim().slice(0, 200)).filter(Boolean).slice(0, 20);
+      try {
+        await lent.api('PUT', '/api/settings', { voiceOwnSentences: own.join('\n') || null });
+      } catch { /* the sentences still go along; only not kept for next time */ }
+      calib.step = 'starting';
+      send({ type: 'calib.start', own });
+      send({ type: 'calib.expect', index: 0 });
+    });
+  } else if (calib.step === 'read' && calib.state) {
+    const sentences = calib.state.sentences;
+    const i = calib.index;
+    const sentence = sentences[i];
+    body.append(el('p', 'voice-calib-count', t('voice.calib.count', { n: i + 1, of: sentences.length })));
+    body.append(el('p', 'voice-calib-sentence', sentence.text));
+    if (sentence.pause) body.append(el('p', 'settings-hint', t('voice.calib.pauseHint')));
+    const how = el('div', 'voice-calib-how');
+    const mic = micButton();
+    how.append(mic, el('span', 'settings-hint', t('voice.calib.how', { key: hotkeyLabel() })));
+    body.append(how);
+    const take = calib.takes[i];
+    if (take) {
+      body.append(el('p', 'voice-calib-heard', take.heard == null ? t('voice.calib.kept', { s: take.seconds })
+        : t('voice.calib.heard', { s: take.seconds, text: take.heard || '…' })));
+    }
+    button(t('cancel'), false, close);
+    if (i > 0) button(t('voice.calib.back'), false, () => go(i - 1));
+    if (take) button(t('voice.calib.again'), false, () => go(i));
+    const done = Object.keys(calib.takes).length;
+    if (i < sentences.length - 1) button(take ? t('voice.calib.next') : t('voice.calib.skip'), !!take, () => go(i + 1));
+    if (done >= 3) button(t('voice.calib.toModels', { n: done }), i === sentences.length - 1, () => { calib.step = 'models'; renderCalibration(); });
+  } else if (calib.step === 'models') {
+    body.append(el('p', 'settings-hint', t('voice.calib.modelsHint')));
+    const current = calib.state?.model;
+    const boxes = [];
+    for (const m of calib.state?.models || []) {
+      const row = el('label', 'voice-calib-model');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.value = m.name;
+      box.checked = m.installed;
+      box.disabled = !m.installed || m.name === current;
+      if (m.name === current) box.checked = true;
+      row.append(box, ` ${t(`voice.model.${m.name}`)}`);
+      if (m.name === current) row.append(el('span', 'settings-badge', t('voice.calib.inUse')));
+      if (!m.installed) {
+        const state = calib.downloads[m.name];
+        if (state === undefined) {
+          const get = el('button', 'btn', t('voice.calib.download', { mb: Math.round(m.size / 1e6) }));
+          get.onclick = (ev) => {
+            ev.preventDefault();
+            calib.downloads[m.name] = 0;
+            send({ type: 'calib.download', model: m.name });
+            renderCalibration();
+          };
+          row.append(' ', get);
+        } else if (state !== 'done') {
+          row.append(el('span', 'settings-hint', ` ${t('voice.calib.downloading', { p: state })}`));
+        }
+      }
+      boxes.push(box);
+      body.append(row);
+    }
+    button(t('voice.calib.back'), false, () => { calib.step = 'read'; renderCalibration(); });
+    button(t('voice.calib.measure'), true, () => {
+      calib.step = 'measuring';
+      calib.progress = null;
+      send({ type: 'calib.analyze', models: boxes.filter((b) => b.checked).map((b) => b.value) });
+      renderCalibration();
+    });
+  } else if (calib.step === 'measuring') {
+    const p = calib.progress;
+    const what = !p ? '' : p.step === 'vocabulary' ? t('voice.calib.stepVocabulary')
+      : t('voice.calib.stepModel', { model: p.step.split(':')[1] });
+    body.append(el('p', '', t('voice.calib.measuring')));
+    if (p) body.append(el('p', 'settings-hint', `${what}: ${p.done}/${p.total}`));
+    button(t('cancel'), false, close);
+  } else if (calib.step === 'report' && calib.report) {
+    renderReport(body, button, close);
+  }
+  d.replaceChildren(head, body, foot);
+}
+
+function go(index) {
+  calib.index = index;
+  send({ type: 'calib.expect', index });
+  renderCalibration();
+}
+
+function renderReport(body, button, close) {
+  const { el } = lent;
+  const r = calib.report;
+  const pct = (x) => `${Math.round(x * 1000) / 10} %`;
+  const section = (title) => {
+    const s = el('section', 'voice-calib-section');
+    s.append(el('h3', '', title));
+    body.append(s);
+    return s;
+  };
+  const ticks = [];
+  const proposals = section(t('voice.calib.proposals'));
+  if (!r.proposals.length) proposals.append(el('p', 'settings-hint', t('voice.calib.noProposals')));
+  for (const p of r.proposals) {
+    const row = el('label', 'voice-calib-proposal');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = p.ticked;
+    ticks.push([box, p]);
+    const text = p.key === 'voiceVocabulary' ? t('voice.calib.pVocabulary', { words: p.add.join(', ') })
+      : p.key === 'voiceSilence' ? t('voice.calib.pSilence', { s: p.value.replace('.', ','), now: r.pause.current.replace('.', ',') })
+        : p.key === 'voiceModel' ? t('voice.calib.pModel', { model: p.value })
+          : t('voice.calib.pLanguage');
+    row.append(box, ` ${text}`);
+    proposals.append(row);
+  }
+
+  const mic = section(t('voice.calib.microphone'));
+  mic.append(el('p', '', t('voice.calib.levels', { noise: r.microphone.noise, speech: r.microphone.speech })));
+  for (const code of r.microphone.advice || []) mic.append(el('p', 'settings-hint', t(`voice.calib.mic.${code}`)));
+
+  const pause = section(t('voice.calib.pause'));
+  pause.append(el('p', '', t('voice.calib.pauseFound', { s: String(r.pause.longest).replace('.', ',') })));
+
+  const words = section(t('voice.calib.words'));
+  words.append(el('p', '', r.vocabulary.tried.length
+    ? t('voice.calib.wordsTried', { tried: r.vocabulary.tried.join(', '), helped: r.vocabulary.helped.join(', ') || '–',
+      before: pct(r.vocabulary.errors_before), after: pct(r.vocabulary.errors_after) })
+    : t('voice.calib.wordsNone')));
+
+  const models = section(t('voice.calib.models'));
+  const table = el('table', 'voice-calib-table');
+  const headRow = el('tr');
+  for (const h of [t('settings.voiceModel'), t('voice.calib.errors'), t('voice.calib.per6s')]) headRow.append(el('th', '', h));
+  table.append(headRow);
+  for (const m of r.models) {
+    const row = el('tr');
+    row.append(el('td', '', m.model), el('td', '', pct(m.errors)), el('td', '', `${String(m.per6s).replace('.', ',')} s`));
+    table.append(row);
+  }
+  models.append(table);
+  if (r.language.wrong.length) models.append(el('p', 'settings-hint', t('voice.calib.languageWrong', { n: r.language.wrong.length })));
+
+  const heard = section(t('voice.calib.sentences'));
+  for (const s of r.sentences) {
+    const item = el('div', `voice-calib-pair${s.errors ? ' wrong' : ''}`);
+    item.append(el('div', '', s.text), el('div', 'settings-hint', s.heard || '…'));
+    heard.append(item);
+  }
+
+  button(t('close'), false, close);
+  button(t('voice.calib.apply'), true, async () => {
+    const changes = {};
+    for (const [box, p] of ticks) if (box.checked) changes[p.key] = p.value;
+    if (Object.keys(changes).length) {
+      try {
+        await lent.api('PUT', '/api/settings', changes);
+        lent.toast(t('voice.calib.applied'));
+      } catch (e) {
+        lent.toast(e.message);
+        return;
+      }
+    }
+    close();
+  });
 }

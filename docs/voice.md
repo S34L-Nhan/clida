@@ -91,6 +91,20 @@ whisper is told what to expect before it listens, which makes it spell those wor
 
 The model stays loaded while it is used and goes after 30 minutes without a dictation; the next one loads it again (a second or three), while you speak.
 
+## Calibrating
+
+*Settings › Spracheingabe › Kalibrieren*: you read eight sentences CLIDA knows, and your own if you add some (project names, ticket keys, classes: one a line; they are kept for the next time). Tap, read, wait, as when dictating; after each, CLIDA shows what it heard, and *Nochmal* records it again. Then it measures with these recordings and proposes settings, each to tick or leave:
+
+- **Microphone**: the room's noise and your voice's level; too quiet, overdriven or noisy is said, with what helps.
+- **Pause until the end**: your longest pause inside a sentence (one sentence asks for a moment's thought), and the setting that does not cut you off there.
+- **Vocabulary**: the terms whisper got wrong. They are told to whisper and the recordings transcribed again; only those that then come out right are proposed. Terms whisper is told already (yours, the developer terms) are not proposed again.
+- **Language**: whether *Automatisch* told German from English right. German taken for English proposes fixed German (not ticked: English dictation would suffer); short English sentences taken for German, which happens, are only reported.
+- **Model**: each installed model's error rate and time for 6 s of speech; one missing can be fetched from the dialog. A switch is proposed when it is clearly more exact (5 points or more), ticked only when it takes at most 4.5 s.
+
+Errors are counted in words, without case and punctuation, on the text as you would get it (after the rules). The recordings stay in memory for the calibration and are gone when the dialog closes. Comparing large models takes a while: about a minute for `turbo` with eight sentences.
+
+Whisper itself does not learn your voice: that would take hours of recordings and a GPU. What is set is everything around it.
+
 ## Privacy
 
 - Audio stays on this machine. The bridge sends it to the CLIDA server over localhost; nothing stores it, and it is gone once transcribed.

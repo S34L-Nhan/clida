@@ -332,6 +332,34 @@ class Recording(Base):
         self.assertEqual(bridge.until("bye"), {"type": "bye", "reason": "disabled"})
 
 
+class Calibration(Base):
+    def test_window_drives_the_calibration(self):
+        window = self.window()
+        bridge = self.bridge()
+        window.send({"type": "calib.start", "own": ["Prüfe WMS-1234."]})
+        state = window.until("calib.state")
+        self.assertTrue(state["active"])
+        self.assertEqual(state["sentences"][-1]["text"], "Prüfe WMS-1234.")
+        window.send({"type": "calib.expect", "index": 3})
+        bridge.send({"type": "hotkey", "state": "down"})
+        uid, frames = Recording.speak(self, bridge)
+        bridge.send({"type": "hotkey", "state": "up"})
+        bridge.until("rec.stop")
+        bridge.send({"type": "rec.ended", "id": uid, "frames": frames})
+        take = window.until("calib.take")
+        self.assertEqual(take["index"], 3)
+        self.assertIn("Bytes gesagt", take["heard"])
+        window.send({"type": "calib.cancel"})
+        self.assertFalse(window.until("calib.state")["active"])
+
+    def test_a_broken_calibration_message(self):
+        window = self.window()
+        window.send({"type": "calib.expect", "index": "drei"})
+        while window.recv() is not None:  # the state first, then the close
+            pass
+        self.assertEqual(window.close_code, P.CLOSE_PROTOCOL)
+
+
 class Routes(Base):
     def test_start_bridge_route(self):
         import http.client

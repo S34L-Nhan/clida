@@ -6,7 +6,7 @@ import DOMPurify from '/vendor/purify.es.mjs';
 import hljs from '/vendor/highlight.mjs';
 import { htmlToMarkdown } from '/static/paste.js';
 import { LANGUAGES, language, locale, setLanguage, t } from '/static/i18n.js';
-import { initVoice, labelVoice, micButton, voiceState, voiceSwitched } from '/static/voice.js';
+import { initVoice, labelVoice, micButton, openCalibration, voiceState, voiceSwitched } from '/static/voice.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -4183,6 +4183,8 @@ const SETTINGS = [
         },
         value: () => voiceSettings.voiceMicrophone ?? '',
       }),
+      { key: 'voiceCalibrate', kind: 'action', label: 'settings.voiceCalibrate', hint: 'settings.voiceCalibrateHint',
+        button: 'voice.calib.open', run: () => { $('#settings-dialog').close(); openCalibration(); } },
       voiceItem('voiceDevWords', { choices: () => [['on', t('feat.on')], ['off', t('feat.off')]] }),
       voiceItem('voiceVocabulary', { kind: 'text', max: 500, value: () => voiceSettings.voiceVocabulary ?? '',
         stored: (text) => text.trim() || null }),
@@ -4434,6 +4436,14 @@ function renderSettingGroups(body, groups) {
       }
       if (item.kind === 'hotkey') {
         section.append(hotkeySetting(item, text));
+        continue;
+      }
+      if (item.kind === 'action') {
+        const run = el('button', 'btn', t(item.button));
+        run.onclick = item.run;
+        const row = el('div', 'settings-row');
+        row.append(text, run);
+        section.append(row);
         continue;
       }
       const select = el('select');
@@ -6908,7 +6918,8 @@ async function start() {
   }
   state.claimed = true;
   wire();
-  initVoice({ api, toast, el, icon, activeTab, sendToChat, feature, keyLabel });
+  initVoice({ api, toast, el, icon, activeTab, sendToChat, feature, keyLabel,
+    setting: (key) => state.serverSettings?.[key] });
   if (store.get('collapsed', false)) {
     $('#app').classList.add('collapsed');
     $('.sidebar').inert = true;

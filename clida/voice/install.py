@@ -110,8 +110,9 @@ def sha256(path) -> str:
     return digest.hexdigest()
 
 
-def download(url: str, path, sha: str, size: int):
-    """path from url, unless it is there with the right SHA-256. Raises InstallError."""
+def download(url: str, path, sha: str, size: int, progress=None):
+    """path from url, unless it is there with the right SHA-256. Raises InstallError. progress(got,
+    size) hears how far it is (the calibration's download of a model to compare)."""
     if path.is_file() and path.stat().st_size == size and sha256(path) == sha:
         say(f"  {path.name}: there")
         return
@@ -126,10 +127,13 @@ def download(url: str, path, sha: str, size: int):
                 out.write(block)
                 digest.update(block)
                 got += len(block)
-                step = got * 10 // size
-                if step != shown and sys.stdout.isatty():
+                step = got * 100 // size
+                if step != shown:
                     shown = step
-                    print(f"\r    {min(100, step * 10)} %", end="", flush=True)
+                    if progress:
+                        progress(got, size)
+                    elif sys.stdout.isatty() and step % 10 == 0:
+                        print(f"\r    {min(100, step)} %", end="", flush=True)
         if sys.stdout.isatty():
             print()
     except OSError as e:
@@ -139,6 +143,12 @@ def download(url: str, path, sha: str, size: int):
         part.unlink(missing_ok=True)
         raise InstallError(f"{path.name}: SHA-256 does not match; the file is not used")
     os.replace(part, path)
+
+
+def fetch_model(model: str, progress=None):
+    """One model, as the calibration fetches it to compare. Raises InstallError."""
+    name, sha, size = engine.MODELS[model]
+    download(engine.model_url(model), engine.MODELS_DIR / name, sha, size, progress)
 
 
 def install(model: str, bridge: bool) -> int:

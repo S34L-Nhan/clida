@@ -56,6 +56,13 @@ FROM_WINDOW = {
     "button": {"state": (("down", "up"), True)},
     "cancel": {},
     "ping": {},
+    # The calibration (calibrate.py): begin it with the user's own sentences, say which sentence the
+    # next recording is for, measure, drop it, fetch a model to compare.
+    "calib.start": {"own": (list, False)},
+    "calib.expect": {"index": (int, True)},
+    "calib.analyze": {"models": (list, False)},
+    "calib.cancel": {},
+    "calib.download": {"model": (str, True)},
 }
 
 _TYPE = re.compile(r"[a-z][a-z.]{0,31}")

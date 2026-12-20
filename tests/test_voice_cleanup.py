@@ -49,6 +49,15 @@ class Rules(unittest.TestCase):
         ])
         self.check([("I know that that is fine.", "I know that that is fine.")], "en")
 
+    def test_loops(self):
+        # Large models repeat a short sentence ("turbo" in the calibration's test).
+        self.check([
+            ("Ja, mach weiter. Ja, mach weiter.", "Ja, mach weiter."),
+            ("Setze den Port auf 8080. Setze den Port auf 8080. Setze ", "Setze den Port auf 8080."),
+            ("Das ist gut. Das ist sehr gut.", "Das ist gut. Das ist sehr gut."),
+            ("Erst das. Dann das. Erst das.", "Erst das. Dann das. Erst das."),
+        ])
+
     def test_noise_tags(self):
         self.check([("[BLANK_AUDIO] Hallo (Musik) Welt *hust*", "Hallo Welt"), ("♪♪", "")])
 
