@@ -4,22 +4,30 @@
 // the preview, where the text is checked and edited, the same sending itself after a countdown, or
 // sending at once (the setting voiceSend). Recording itself is the host bridge's (bridge/windows).
 //
-// app.js lends what it has (initVoice): api, toast, el, icon, activeTab, sendToChat, feature,
-// keyLabel. It calls voiceSwitched() when the feature changes, micButton(tab) for each chat's
-// header, labelVoice() after a language switch.
+// app.js lends what it has (initVoice): api, toast, el, icon, activeTab, tabOpen, sendToChat,
+// feature, keyLabel. It calls voiceSwitched() when the feature changes, micButton(tab) for each
+// chat's header, labelVoice() after a language switch.
+//
+// The server knows this window by a number (its first event, "window"): a dictation is for the
+// window whose button began it, or, from the hotkey, the one in front last ("active"); another
+// window leaves it alone. A dictation sent at once goes to the chat shown when it was dictated.
 
 import { t } from '/static/i18n.js';
 
 let lent = null;
 const voice = {
   state: null,  // the core's last state event (null: no connection)
+  window: null,  // this window's number at the server
   socket: null,
   retry: 0,
   pressed: false,  // this window's button is held
   since: 0,  // when the recording began (for the timer)
-  preview: null,  // { id, raw: [..], pieces: [{ id, text }], pending }
+  preview: null,  // { raw: [..], pieces: [{ id, text }], pending: Set of ids Claude still smooths }
   countdown: null,  // { left, timer } while the preview sends itself
-  direct: null,  // { id, text, timer }: sent at once, once Claude has smoothed it
+  direct: new Map(),  // id -> { text, tab, timer }: sent at once, once Claude has smoothed it
+  sending: false,  // the preview's text is on its way: the field is locked
+  held: [],  // results that came while it was: they open a preview after
+  staleTold: false,
   ui: null,
 };
 const COUNTDOWN = 3;  // seconds
@@ -30,7 +38,14 @@ export function initVoice(deps) {
   lent = deps;
   build();
   document.addEventListener('keydown', escape, true);
+  window.addEventListener('focus', active);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') active(); });
   setInterval(tick, 250);
+}
+
+// This window is in front: a dictation from the hotkey is for it.
+function active() {
+  if (document.hasFocus?.() !== false) send({ type: 'active' });
 }
 
 export const voiceState = () => voice.state;
@@ -42,6 +57,9 @@ export function voiceSwitched() {
     voice.socket?.close();
     voice.socket = null;
     voice.state = null;
+    for (const item of voice.direct.values()) clearTimeout(item.timer);
+    voice.direct.clear();  // switched off: nothing is sent later
+    voice.held = [];
     closePreview();
     paint();
   }
@@ -53,7 +71,10 @@ function connect() {
   if (voice.socket || !lent.feature('voice')) return;
   const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/voice/events`);
   voice.socket = socket;
-  socket.onopen = () => { voice.retry = 0; };
+  socket.onopen = () => {
+    voice.retry = 0;
+    active();
+  };
   socket.onmessage = (ev) => {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
@@ -63,6 +84,7 @@ function connect() {
     if (voice.socket !== socket) return;  // let go of on purpose
     voice.socket = null;
     voice.state = null;
+    voice.window = null;
     voice.pressed = false;
     paint();
     if (lent.feature('voice')) setTimeout(connect, Math.min(10000, 500 * 2 ** voice.retry++));
@@ -73,8 +95,14 @@ function send(msg) {
   if (voice.socket?.readyState === WebSocket.OPEN) voice.socket.send(JSON.stringify(msg));
 }
 
+// An event for another window (its button began the dictation): not this one's business.
+const forOther = (msg) => msg.window != null && voice.window != null && msg.window !== voice.window;
+
 function handle(msg) {
   switch (msg.type) {
+    case 'window':
+      voice.window = msg.id;
+      break;
     case 'state': {
       const was = voice.state?.phase;
       voice.state = msg;
@@ -86,17 +114,19 @@ function handle(msg) {
       meter(msg.db);
       break;
     case 'result':
-      result(msg);
+      if (!forOther(msg)) result(msg);
       break;
     case 'cleaned':
-      if (voice.direct?.id === msg.id) sendDirect(msg.text || voice.direct.text);
+      if (voice.direct.has(msg.id)) sendDirect(msg.id, msg.text);
       else cleaned(msg);
       break;
     case 'error':
       lent.toast(msg.message);
       break;
     case 'notice':
-      lent.toast(t(`voice.notice.${msg.code}`));
+      if (forOther(msg)) break;
+      // Thrown away as noise or only fillers: what was heard is shown, nothing is lost unseen.
+      lent.toast(msg.raw ? t(`voice.notice.${msg.code}Heard`, { text: short(msg.raw) }) : t(`voice.notice.${msg.code}`));
       break;
     case 'calib.state':
     case 'calib.take':
@@ -160,6 +190,10 @@ function press(state) {
   if (!s.engine?.installed) {
     lent.toast(t('voice.engineMissing'));
     return;
+  }
+  if (s.engine?.stale && !voice.staleTold) {
+    voice.staleTold = true;
+    lent.toast(t('voice.engineStale'));  // it still works; once a connection
   }
   voice.pressed = true;
   send({ type: 'button', state: 'down' });
@@ -337,19 +371,24 @@ function grow(area) {
   area.style.height = `${Math.min(area.scrollHeight + 2, 320)}px`;
 }
 
+const short = (text) => (text.length > 80 ? `${text.slice(0, 79)}…` : text);
+
 // A result, as the setting says: sent at once (once Claude smoothed it, when it does), or the preview,
-// which with the countdown sends itself. Without a chat to send to, always the preview.
+// which with the countdown sends itself. Without a chat to send to, always the preview. Each dictation
+// sent at once waits on its own and goes to the chat shown when it came: a second one meanwhile, or
+// another chat shown by then, changes nothing.
 function result(msg) {
   const how = voice.state?.send || 'preview';
   const previewOpen = voice.preview && !voice.ui.preview.hidden;
-  if (how === 'direct' && lent.activeTab() && !previewOpen) {
-    clearTimeout(voice.direct?.timer);
+  const tab = lent.activeTab();
+  if (how === 'direct' && tab && !previewOpen && !voice.sending) {
+    const item = { text: msg.text, raw: msg.raw, tab, timer: null };
+    voice.direct.set(msg.id, item);
     if (!msg.pending) {
-      voice.direct = { id: msg.id, text: msg.text };
-      sendDirect(msg.text);
+      sendDirect(msg.id, msg.text);
       return;
     }
-    voice.direct = { id: msg.id, text: msg.text, timer: setTimeout(() => sendDirect(msg.text), DIRECT_WAIT) };
+    item.timer = setTimeout(() => sendDirect(msg.id, null), DIRECT_WAIT);
     lent.toast(t('voice.smoothing'));
     return;
   }
@@ -357,17 +396,18 @@ function result(msg) {
   if (how === 'countdown' && !msg.pending) startCountdown();
 }
 
-async function sendDirect(text) {
-  const direct = voice.direct;
-  if (!direct) return;
-  clearTimeout(direct.timer);
-  voice.direct = null;
-  const tab = lent.activeTab();
-  if (tab && (await lent.sendToChat(tab, text, { submit: true, show: false }))) {
-    lent.toast(t('voice.sentDirect', { text: text.length > 80 ? `${text.slice(0, 79)}…` : text }));
+// smoothed: Claude's version (null: none came, or none to trust: the text as it is).
+async function sendDirect(id, smoothed) {
+  const item = voice.direct.get(id);
+  if (!item) return;
+  clearTimeout(item.timer);
+  voice.direct.delete(id);
+  const text = smoothed || item.text;
+  if (lent.tabOpen(item.tab) && (await lent.sendToChat(item.tab, text, { submit: true, show: false }))) {
+    lent.toast(t('voice.sentDirect', { text: short(text) }));
     return;
   }
-  openPreview({ id: direct.id, raw: text, text, pending: false });  // not sent: nothing is lost
+  openPreview({ id, raw: item.raw || text, text, pending: false });  // not sent (the chat closed, busy): nothing is lost
 }
 
 function startCountdown() {
@@ -429,7 +469,12 @@ function micMenu(x, y) {
 }
 
 // A result: the preview opens with its text; one open already gets it added (dictated in parts).
+// While the preview's text is being sent, a result waits and opens a preview of its own after.
 function openPreview(result) {
+  if (voice.sending) {
+    voice.held.push(result);
+    return;
+  }
   const ui = voice.ui;
   const open = voice.preview && !ui.preview.hidden;
   if (open) {
@@ -439,9 +484,9 @@ function openPreview(result) {
     voice.preview.pieces.push({ id: result.id, text: result.text });
   } else {
     ui.area.value = result.text;
-    voice.preview = { raw: [result.raw], pieces: [{ id: result.id, text: result.text }] };
+    voice.preview = { raw: [result.raw], pieces: [{ id: result.id, text: result.text }], pending: new Set() };
   }
-  voice.preview.pending = result.pending ? result.id : null;
+  if (result.pending) voice.preview.pending.add(result.id);
   voice.preview.note = null;
   ui.rawText.textContent = voice.preview.raw.join(' ');
   ui.preview.hidden = false;
@@ -454,34 +499,56 @@ function openPreview(result) {
 
 // Claude's version of a piece: put in for the piece's text when that still ends the field, as it
 // came; once edited over, the user's text stands and the preview says so.
+// A piece still as it came (not edited) is found where it stands, not only at the end: a later
+// piece may follow it.
 function cleaned(msg) {
+  const held = voice.held.find((r) => r.id === msg.id);
+  if (held) {  // came while the preview was being sent: it opens with Claude's version
+    if (msg.text) held.text = msg.text;
+    held.pending = false;
+    return;
+  }
   const preview = voice.preview;
   if (!preview) return;
   const piece = preview.pieces.find((p) => p.id === msg.id);
   if (!piece) return;
-  const smoothedNow = preview.pending === msg.id;
-  if (smoothedNow) preview.pending = null;
+  const smoothedNow = preview.pending.delete(msg.id);
   const area = voice.ui.area;
+  const at = pieceAt(preview, piece, area.value);
   if (msg.failed) preview.note = t('voice.smoothFailed', { why: msg.failed });
-  else if (area.value.endsWith(piece.text)) {
-    area.value = area.value.slice(0, area.value.length - piece.text.length) + msg.text;
+  else if (at >= 0 && !voice.sending) {
+    area.value = area.value.slice(0, at) + msg.text + area.value.slice(at + piece.text.length);
     piece.text = msg.text;
     preview.note = t('voice.smoothed');
     grow(area);
   } else preview.note = t('voice.smoothedEdited');
   status();
-  if (smoothedNow && voice.waiting) {
+  if (smoothedNow && !preview.pending.size && voice.waiting) {
     sendWaiting();  // Enter was pressed while Claude smoothed
     return;
   }
-  if (smoothedNow && voice.state?.send === 'countdown' && !voice.countdown && !preview.touched) startCountdown();
+  if (smoothedNow && !preview.pending.size && voice.state?.send === 'countdown' && !voice.countdown && !preview.touched) {
+    startCountdown();
+  }
+}
+
+// Where a piece's text stands in the field, if as it came: after the pieces before it.
+function pieceAt(preview, piece, value) {
+  let from = 0;
+  for (const p of preview.pieces) {
+    const at = value.indexOf(p.text, from);
+    if (at < 0) return -1;
+    if (p === piece) return at;
+    from = at + p.text.length;
+  }
+  return -1;
 }
 
 function status() {
   const preview = voice.preview;
   const counting = voice.countdown && t('voice.countdown', { n: voice.countdown.left });
-  voice.ui.state.textContent = voice.waiting ? t('voice.sendWhenSmoothed')
-    : preview?.pending ? t('voice.smoothing') : counting || preview?.note || '';
+  voice.ui.state.textContent = voice.sending ? t('voice.sending') : voice.waiting ? t('voice.sendWhenSmoothed')
+    : preview?.pending?.size ? t('voice.smoothing') : counting || preview?.note || '';
 }
 
 // Which chat the text goes to: the one shown now.
@@ -508,7 +575,8 @@ function previewKeys(ev) {
 // it is there, or after SMOOTH_WAIT the text as it is.
 function deliver(submit) {
   const preview = voice.preview;
-  if (preview?.pending && !preview.touched && lent.activeTab()) {
+  if (voice.sending) return;
+  if (preview?.pending?.size && !preview.touched && lent.activeTab()) {
     cancelWaiting();
     voice.waiting = { submit, timer: setTimeout(() => sendWaiting(), SMOOTH_WAIT) };
     status();
@@ -532,6 +600,8 @@ function cancelWaiting() {
   status();
 }
 
+// The field is locked while the text is on its way (the CLI may be busy for a while): what was sent
+// is what was shown, and a dictation that comes meanwhile waits for its own preview.
 async function deliverNow(submit) {
   const text = voice.ui.area.value.trim();
   if (!text) {
@@ -544,7 +614,21 @@ async function deliverNow(submit) {
     return;
   }
   const button = submit ? voice.ui.send : voice.ui.insert;
-  if (await lent.sendToChat(tab, text, { submit, show: true, button })) closePreview();
+  voice.sending = true;
+  voice.ui.area.readOnly = true;
+  status();
+  let sent = false;
+  try {
+    sent = await lent.sendToChat(tab, text, { submit, show: true, button });
+  } finally {
+    voice.sending = false;
+    voice.ui.area.readOnly = false;
+  }
+  if (sent) closePreview();
+  else status();
+  const held = voice.held;
+  voice.held = [];
+  for (const result of held) openPreview(result);
 }
 
 function closePreview() {
@@ -563,14 +647,17 @@ function closePreview() {
 // gets wrong, the language and each installed model, and proposes settings to tick. Steps: own
 // sentences, reading one by one, the models to compare, the measuring, the report.
 
-const calib = { dialog: null, state: null, index: 0, takes: {}, report: null, step: 'intro', progress: null, downloads: {} };
+// id: the server's number for this window's calibration (from its first calib.state); events of
+// another one (an old measuring that ends late) are not this one's.
+const calib = { dialog: null, id: null, state: null, index: 0, takes: {}, report: null, step: 'intro', progress: null, downloads: {} };
+const OWN_MAX = 2000;  // characters of the setting voiceOwnSentences
 
 export function openCalibration() {
   const s = voice.state;
   if (!s?.bridge?.connected) return lent.toast(t('voice.bridgeOffline'));
   if (!s.engine?.installed) return lent.toast(t('voice.engineMissing'));
   if (!calib.dialog) buildCalibration();
-  Object.assign(calib, { state: null, index: 0, takes: {}, report: null, step: 'intro', progress: null, downloads: {} });
+  Object.assign(calib, { id: null, state: null, index: 0, takes: {}, report: null, step: 'intro', progress: null, downloads: {} });
   renderCalibration();
   calib.dialog.showModal();
 }
@@ -584,8 +671,15 @@ function buildCalibration() {
 
 function calibEvent(msg) {
   if (!calib.dialog?.open) return;
+  if (msg.type === 'calib.state' && msg.active && calib.step === 'starting' && calib.id == null) calib.id = msg.calib;
+  if (msg.calib !== calib.id) return;
   if (msg.type === 'calib.state') {
-    if (!msg.active) return;
+    if (!msg.active) {  // ended at the server: left alone too long, or voice switched off
+      lent.toast(t('voice.calib.ended'));
+      Object.assign(calib, { id: null, state: null, takes: {}, step: 'intro' });
+      renderCalibration();
+      return;
+    }
     calib.state = msg;
     if (calib.step === 'starting') calib.step = 'read';
   } else if (msg.type === 'calib.take') {
@@ -596,7 +690,8 @@ function calibEvent(msg) {
     calib.report = msg.report;
     calib.step = 'report';
   } else if (msg.type === 'calib.error') {
-    lent.toast(msg.code === 'nothing' ? t('voice.calib.nothing') : `${t('voice.calib.failed')} ${msg.message || ''}`);
+    lent.toast(msg.code === 'nothing' ? t('voice.calib.nothing') : msg.code === 'busy' ? t('voice.calib.busy')
+      : `${t('voice.calib.failed')} ${msg.message || ''}`);
     if (calib.step === 'measuring') calib.step = 'models';
   } else if (msg.type === 'calib.download') {
     calib.downloads[msg.model] = msg.got >= msg.size ? 'done' : Math.round((msg.got / msg.size) * 100);
@@ -629,11 +724,16 @@ function renderCalibration() {
     body.append(label, area);
     button(t('cancel'), false, close);
     button(t('voice.calib.begin'), true, async () => {
-      const own = area.value.split('\n').map((line) => line.trim().slice(0, 200)).filter(Boolean).slice(0, 20);
+      const own = [];
+      for (const line of area.value.split('\n').map((l) => l.trim().slice(0, 200)).filter(Boolean).slice(0, 20)) {
+        if ([...own, line].join('\n').length > OWN_MAX) break;  // as much as the setting holds
+        own.push(line);
+      }
       try {
         await lent.api('PUT', '/api/settings', { voiceOwnSentences: own.join('\n') || null });
       } catch { /* the sentences still go along; only not kept for next time */ }
       calib.step = 'starting';
+      calib.id = null;
       send({ type: 'calib.start', own });
       send({ type: 'calib.expect', index: 0 });
     });
@@ -750,6 +850,7 @@ function renderReport(body, button, close) {
 
   const pause = section(t('voice.calib.pause'));
   pause.append(el('p', '', t('voice.calib.pauseFound', { s: String(r.pause.longest).replace('.', ',') })));
+  if (r.pause.beyond) pause.append(el('p', 'settings-hint', t('voice.calib.pauseBeyond')));
 
   const words = section(t('voice.calib.words'));
   words.append(el('p', '', r.vocabulary.tried.length

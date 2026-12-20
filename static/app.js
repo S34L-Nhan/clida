@@ -4523,14 +4523,17 @@ function hotkeySetting(item, text) {
   return row;
 }
 
+// Pause is none: Windows reports it pressed and let go at once, so it cannot be held.
 const HOTKEY_NAMED = { Space: 'space', Insert: 'insert', Delete: 'delete', Home: 'home', End: 'end', PageUp: 'pageup',
-  PageDown: 'pagedown', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Pause: 'pause',
-  ScrollLock: 'scrolllock' };
-// A key event as a hotkey ("ctrl+alt+space"), by the key's place on the keyboard; null for a key
-// a bridge cannot register, or a modifier alone.
+  PageDown: 'pagedown', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', ScrollLock: 'scrolllock' };
+// A key event as a hotkey ("ctrl+alt+space"); null for a key a bridge cannot register, or a
+// modifier alone. A letter is the one on the key (ev.key), as the bridge registers it: on a German
+// keyboard Z is where an American one has Y. Only when the key gives no plain letter (Ctrl+Alt is
+// AltGr there: Q gives @) is it the key's place.
 function hotkeyOf(ev) {
   const code = ev.code || '';
-  const key = /^Key[A-Z]$/.test(code) ? code.slice(3).toLowerCase()
+  const letter = /^[a-z]$/i.test(ev.key || '') ? ev.key.toLowerCase() : null;
+  const key = /^Key[A-Z]$/.test(code) ? letter || code.slice(3).toLowerCase()
     : /^Digit[0-9]$/.test(code) ? code.slice(5)
       : /^F([1-9]|1[0-9]|2[0-4])$/.test(code) ? code.toLowerCase() : HOTKEY_NAMED[code];
   if (!key) return null;
@@ -6919,7 +6922,7 @@ async function start() {
   state.claimed = true;
   wire();
   initVoice({ api, toast, el, icon, activeTab, sendToChat, feature, keyLabel,
-    setting: (key) => state.serverSettings?.[key] });
+    tabOpen: (tab) => state.tabs.includes(tab), setting: (key) => state.serverSettings?.[key] });
   if (store.get('collapsed', false)) {
     $('#app').classList.add('collapsed');
     $('.sidebar').inert = true;
