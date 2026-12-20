@@ -80,7 +80,14 @@ Measured on a Ryzen 5 7600X (6 cores) in WSL, for 5.7 s of German speech. *Autom
 
 The language model (`base`, 60 MB) takes some 100 MB of memory more.
 
-Larger models recognize more exactly, names and terms above all. *Automatisch* picks German or English for each dictation, which takes about 0.6 s more whatever the model: a small model of its own (`base`) listens to up to 30 s for it. Cut shorter, the decision went wrong for a real voice (German heard as English, and translated); a fixed language saves the step. Words whisper should know (*Wörter, die Whisper kennen soll*: CLIDA, WSL, Jira, …) help it spell them.
+Larger models recognize more exactly, names and terms above all. *Automatisch* picks German or English for each dictation, which takes about 0.6 s more whatever the model: a small model of its own (`base`) listens to up to 30 s for it. Cut shorter, the decision went wrong for a real voice (German heard as English, and translated); a fixed language saves the step. 
+
+### Terms
+
+whisper is told what to expect before it listens, which makes it spell those words right more often:
+
+- *Entwicklerbegriffe* (developer terms; on by default): a few sentences with commit, branch, merge request, build, pipeline, stack trace, deploy, staging, Jira, API and the like. Tested: "Build" instead of "Bild", "Stacktrace" instead of "Stockdrese", "Merge Request" instead of "Merch-Request", "Staging" instead of "Steaching". They stand in sentences, not as a list: given a long list, whisper wrote lists.
+- *Wörter, die Whisper kennen soll* (words whisper should know): your own names and terms, separated by commas: project names, ticket keys, classes. They come after the developer terms and win over them: whisper keeps only the last 224 tokens of what it is told, so the built-in sentences give way first.
 
 The model stays loaded while it is used and goes after 30 minutes without a dictation; the next one loads it again (a second or three), while you speak.
 

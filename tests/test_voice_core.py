@@ -8,6 +8,7 @@ import unittest
 
 from clida.voice import core as C
 from clida.voice import protocol as P
+from clida.voice import vocabulary
 
 FRAME = P.BYTES_PER_SECOND // 10  # 100 ms, as a bridge sends
 
@@ -165,7 +166,7 @@ class Keys(Base):
         result = self.of("result")[-1]
         self.assertEqual((result["raw"], result["text"], result["language"], result["pending"]),
                          ("Äh, öffne die die Datei.", "Öffne die die Datei.", "de", False))
-        self.assertEqual(self.engine.calls, [(P.BYTES_PER_SECOND, "auto", "CLIDA")])
+        self.assertEqual(self.engine.calls, [(P.BYTES_PER_SECOND, "auto", vocabulary.prompt("CLIDA"))])
         self.assertEqual(self.phase(), "idle")
         phases = [e["phase"] for e in self.of("state")]
         self.assertLess(phases.index("recording"), phases.index("stopping"))
@@ -499,6 +500,18 @@ class Tapped(Base):
         uid = self.link.sent[-1]["id"]
         self.frames(uid, *([SPEECH] * 5 + [QUIET] * 30))
         self.assertEqual(self.phase(), "recording", "no pause ends a held recording")
+
+
+class Words(Base):
+    def test_developer_terms_can_be_switched_off(self):
+        self.values["voiceDevWords"] = "off"
+        self.record(1.0)
+        self.assertEqual(self.engine.calls[-1][2], "CLIDA.")
+
+    def test_with_developer_terms(self):
+        self.record(1.0)
+        prompt = self.engine.calls[-1][2]
+        self.assertTrue(prompt.startswith(vocabulary.DEVELOPER[0]) and prompt.endswith("CLIDA."))
 
 
 class Sending(Base):

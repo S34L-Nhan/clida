@@ -25,7 +25,7 @@ import time
 import traceback
 
 from ..settings import effective, tr
-from . import HOME
+from . import HOME, vocabulary
 from . import protocol as P
 
 MIN_SECONDS = 0.35  # shorter is a tap, not speech: dropped
@@ -507,7 +507,8 @@ class VoiceCore:
         start, end = speech_span(utt.levels)
         pcm = bytes(utt.pcm[start:end]) if end - start >= MIN_SECONDS * P.BYTES_PER_SECOND else bytes(utt.pcm)
         try:
-            heard = self._engine.transcribe(pcm, language, values.get("voiceVocabulary") or "")
+            words = vocabulary.prompt(values.get("voiceVocabulary"), values.get("voiceDevWords", "on") == "on")
+            heard = self._engine.transcribe(pcm, language, words)
         except EngineMissing as e:
             return self._tell_error("engine_missing", str(e))
         except EngineError as e:

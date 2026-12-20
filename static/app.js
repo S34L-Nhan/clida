@@ -4127,7 +4127,7 @@ const defaultInstructions = () => state.settingsDefaults?.compactInstructions ||
 
 // Voice input's settings, as the server holds them (null: the default).
 const voiceSettings = { voiceHotkey: null, voiceMode: 'auto', voiceSilence: '1.2', voiceSend: 'preview',
-  voiceLanguage: 'auto', voiceModel: 'small', voiceMicrophone: null, voiceVocabulary: null };
+  voiceLanguage: 'auto', voiceModel: 'small', voiceMicrophone: null, voiceDevWords: 'on', voiceVocabulary: null };
 const voiceItem = (key, rest) => ({ key, label: `settings.${key}`, hint: `settings.${key}Hint`,
   value: () => voiceSettings[key], apply: (value) => { voiceSettings[key] = value; }, ...rest });
 
@@ -4183,6 +4183,7 @@ const SETTINGS = [
         },
         value: () => voiceSettings.voiceMicrophone ?? '',
       }),
+      voiceItem('voiceDevWords', { choices: () => [['on', t('feat.on')], ['off', t('feat.off')]] }),
       voiceItem('voiceVocabulary', { kind: 'text', max: 500, value: () => voiceSettings.voiceVocabulary ?? '',
         stored: (text) => text.trim() || null }),
     ],

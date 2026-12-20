@@ -83,6 +83,7 @@ SCHEMA = {
     "voiceLanguage": {"choices": ("auto", "de", "en"), "default": "auto"},
     "voiceModel": {"choices": ("small", "medium", "turbo"), "default": "small"},  # engine.MODELS
     "voiceVocabulary": {"text": 500, "default": None},
+    "voiceDevWords": {"choices": ("on", "off"), "default": "on"},  # vocabulary.DEVELOPER before the user's words
     "voiceMicrophone": {"text": 200, "default": None},
 }
 assert not set(SCHEMA) & set(FEATURES), "a feature must not have the name of another setting"

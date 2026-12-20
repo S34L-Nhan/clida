@@ -56,7 +56,8 @@ Shown while the feature *Spracheingabe* is on; see [Voice input](voice.md).
 - **Sprache** (language): *Automatisch* (German or English, picked for each dictation), German or English.
 - **Modell** (model): `small`, `medium` or `turbo`; one not installed yet says so, with the command that fetches it.
 - **Mikrofon** (microphone): Windows' default, or one of the microphones the bridge reports. Also on a right-click on a chat's microphone button, and in the bridge's icon menu.
-- **Wörter, die Whisper kennen soll** (words whisper should know): names and terms it should spell right.
+- **Entwicklerbegriffe** (developer terms): on by default; whisper is told a few sentences with commit, branch, merge request, build, stack trace, deploy and the like first. Off for who does not dictate about code.
+- **Wörter, die Whisper kennen soll** (words whisper should know): your own names and terms it should spell right; they win over the developer terms. See [Voice input](voice.md#terms).
 
 ## Where settings are kept
 
