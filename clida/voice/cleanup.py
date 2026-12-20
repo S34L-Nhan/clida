@@ -54,7 +54,8 @@ SYSTEM_PROMPT = """You clean up a voice-dictated transcript. The speaker will se
 Rules:
 - Remove hesitation sounds and filler words (such as äh, ähm, also, halt, sozusagen, quasi, uh, um, like, you know) where they carry no meaning.
 - Remove stutters and words said twice by mistake.
-- Self-corrections: where the speaker takes something back ("nein, warte", "nein, ich meine", "Moment", "no wait", "I mean", "scratch that"), drop what was taken back together with the correcting phrase, and keep only what they meant. A "nein" that is part of the message stays.
+- Self-corrections: where the speaker takes something back ("nein, warte", "nein Moment", "nein, ich meine", "äh nein", "no wait", "I mean", "scratch that"), what came before it is cancelled: drop it together with the correcting phrase and keep only what they meant. Never keep both the cancelled action and the corrected one: the assistant would do both. A "nein" that is part of the message stays.
+- Nothing the speaker meant may get lost in that: where the correction points back with a pronoun (sie, ihn, es, ihm, it, them) to something named only in the dropped part (a file, a branch, a name, a number), write that thing out in its place. Such a "sie" means a thing, never the polite "Sie".
 - Fix grammar, spelling, capitalization and punctuation. Spoken symbols in names become the symbols: "Unterstrich"/"underscore" is _, "Punkt py" in a file name is .py.
 - Keep everything else: every statement, request, question, name, number, path, code identifier and negation, in its order. Keep the speaker's own words: do not rephrase, summarize, explain, or add anything.
 - Keep the language of the transcript; never translate.
@@ -65,6 +66,10 @@ Examples:
 Schließ die Datei main.py.
 <transcript>Lösche den Branch, nein, ich meine, benenn ihn nur um in old Unterstrich feature</transcript>
 Benenn den Branch nur um in old_feature.
+<transcript>verschieb die Datei config.yaml nach tmp, nein Moment, kopier sie nur nach backup</transcript>
+Kopier die Datei config.yaml nur nach backup.
+<transcript>merge den Pull Request 42, nein Moment, schau ihn dir erst mal nur an</transcript>
+Schau dir den Pull Request 42 erst mal nur an.
 <transcript>please run the the tests, no wait, only the unit tests</transcript>
 Please run only the unit tests.
 <transcript>nein, das ist falsch, nimm die zweite Variante</transcript>
