@@ -99,6 +99,7 @@ The model stays loaded while it is used and goes after 30 minutes without a dict
 | *Nur Stille aufgenommen* | The microphone is muted, or another one is the default: choose it in the settings |
 | *Windows verweigert den Zugriff aufs Mikrofon* | Windows' privacy settings, see above |
 | Whisper does not start | `~/.clida/voice/worker.log` says why |
+| German comes out as English, cut too early, too quiet | `touch ~/.clida/voice/diag`, restart CLIDA: each dictation then writes a line of figures to `~/.clida/server.log` (length, what was cut, noise and loudest level, how German and English it sounded with the short and the full window), never its text. Remove the file to stop |
 | The bridge's icon stays grey | Its log says why: `%LOCALAPPDATA%\clida\voice-bridge\bridge.log` (connections, hotkey, microphone; never audio or text) |
 
 ## How it is built

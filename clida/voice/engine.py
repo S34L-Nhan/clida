@@ -23,6 +23,7 @@ from .core import EngineError, EngineMissing
 BIN = HOME / "bin" / "clida-whisper"
 MODELS_DIR = HOME / "models"
 LOG = HOME / "worker.log"
+DIAG = HOME / "diag"  # while this file is there: the worker also detects with the full window, and the core logs each dictation's figures
 
 # Where the models come from: a fixed revision of each repository on Hugging Face (both MIT), and the
 # SHA-256 of each file, checked after the download (install.py).
@@ -149,7 +150,7 @@ class Engine:
             if not answer.get("ok"):
                 raise EngineError(str(answer.get("error") or "failed"))
             return {"text": str(answer.get("text") or ""), "language": answer.get("language") or language,
-                    "ms": answer.get("ms")}
+                    "ms": answer.get("ms"), "p": answer.get("p"), "p_full": answer.get("p_full")}
 
     def stop(self):
         with self._lock:
@@ -166,6 +167,8 @@ class Engine:
         HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
         argv = [str(self._bin), "--model", str(self._models / MODELS[want][0]),
                 "--vad-model", str(self._models / VAD[0]), "--threads", str(threads())]
+        if DIAG.exists():
+            argv.append("--diag")
         with open(LOG, "wb") as log:
             self._proc = self._popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                      start_new_session=True)
