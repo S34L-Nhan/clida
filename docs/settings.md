@@ -6,6 +6,10 @@ The interface is in German (default) or English. Labels are quoted in German wit
 
 *Einstellungen* (settings) at the bottom of the sidebar. Changes apply at once.
 
+On the left are the four areas: *Allgemein* (general), *Funktionen* (features), *Tastenkürzel* (keyboard shortcuts) and *Konnektoren* (connectors). The area shown lists its categories below it, and a click on one opens that module and scrolls to it. Each category is a module that opens and closes. Closed, its head shows what is set (the values, how many features are on, how many shortcuts), and a **!** when a note waits inside. The window remembers which modules are open; *Alle aufklappen* / *Alle zuklappen* (expand / collapse all) opens or closes all of the area shown.
+
+The field *Einstellungen durchsuchen* (search settings) above the areas looks through all of them at once: names, hints, choices, shortcuts and their keys, connectors. Only what matches stays, with its modules open, and the bar lists the categories that have hits. Esc empties the field, a second Esc closes the settings.
+
 ## General
 
 - **Sprache** (language): German or English. Claude still answers in the language you write in.

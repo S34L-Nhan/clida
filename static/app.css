@@ -1066,15 +1066,99 @@ button.day-chat-title:hover { color: var(--accent); text-decoration: underline; 
   cursor: pointer;
 }
 .side-btn:hover { background: var(--hover); color: var(--text); }
-.settings-section h3 {
-  margin: 0 0 4px;
+
+/* ---- settings: the areas on the left, their modules on the right -------------------------
+   The dialog has a fixed size; only the page on the right scrolls (and the bar, if it is long),
+   so the head with its close button stays in place. */
+#settings-dialog { width: min(1000px, calc(100vw - 32px)); height: min(820px, calc(100vh - 32px)); max-height: none; overflow: hidden; }
+#settings-dialog[open] { display: flex; flex-direction: column; }
+#settings-dialog .dialog-head, #settings-dialog .dialog-actions, #settings-error { flex: none; }
+#settings-error:empty { display: none; }
+.settings-layout { flex: 1; min-height: 0; display: flex; gap: 22px; }
+.settings-nav { flex: 0 0 220px; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }  /* long names end in …, the bar keeps its width */
+.dialog .settings-search { flex: none; height: 32px; }
+.settings-nav-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.settings-nav-list > [data-settings-tab] {
+  padding: 7px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font: inherit;
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
 }
-.settings-section + .settings-section { margin-top: 18px; }
+.settings-nav-list > [data-settings-tab]:hover { background: var(--hover); color: var(--text); }
+.settings-nav-list > [data-settings-tab].on { background: var(--hover); color: var(--text); }
+.searching .settings-nav-list > [data-settings-tab].on { background: transparent; color: var(--muted); }
+.settings-nav-sub { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 8px 12px; padding-left: 8px; border-left: 2px solid var(--border); }
+.settings-nav-sub[hidden] { display: none; }
+.settings-nav-item {
+  overflow: hidden;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-nav-item:hover { background: var(--hover); color: var(--text); }
+.settings-nav-item.on { color: var(--text); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); border-radius: 0 6px 6px 0; }
+.settings-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.settings-main-head { flex: none; display: flex; align-items: center; gap: 12px; min-height: 32px; margin-bottom: 10px; }
+.settings-main-head h3 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; }
+.settings-fold-all { padding: 3px 10px; font-size: 12.5px; }
+.settings-pages { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding-right: 6px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.settings-page-title { display: none; }
+.searching .settings-page-title { display: block; margin: 16px 0 8px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; }
+.searching .settings-page:not(.search-miss) ~ .settings-page .settings-page-title { margin-top: 22px; }
+.searching .search-miss,
+.searching .kb-head > .settings-hint,
+.searching .conn-head,
+.searching .conn-foot { display: none !important; }
+.settings-no-hits { padding: 24px 0; text-align: center; }
+@media (max-width: 720px) {
+  .settings-layout { flex-direction: column; gap: 12px; }
+  .settings-nav { flex: none; }
+  .settings-nav-list { flex-direction: row; flex-wrap: wrap; overflow: visible; }
+  .settings-nav-sub { display: none; }
+}
+
+/* A module: its head always, its settings when open (<details>, see foldSection in app.js). */
+.fold { border: 1px solid var(--border); border-radius: 10px; }
+.fold + .fold, .kb-head + .fold, .conn-head + .fold { margin-top: 8px; }
+.fold-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 9px; list-style: none; cursor: pointer; user-select: none; }
+.fold-head::-webkit-details-marker { display: none; }
+.fold-head:hover { background: var(--hover); }
+.fold-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fold-head > svg { width: 14px; height: 14px; flex: none; color: var(--muted); transition: transform 0.15s; }
+.fold[open] > .fold-head > svg { transform: rotate(90deg); }
+.fold[open] > .fold-head { border-radius: 9px 9px 0 0; }
+.dialog .fold-head h3 { flex: none; margin: 0; color: var(--text); font-size: 14px; font-weight: 600; }
+.fold-summary { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12.5px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.fold-warn {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+  color: color-mix(in srgb, var(--warn) 60%, var(--text));
+  font-size: 11px;
+  font-weight: 700;
+}
+.fold-body { padding: 0 14px 4px; border-top: 1px solid var(--border); }
+.fold-body > :last-child { border-bottom: none; }
+.fold.fold-flash { animation: fold-flash 1.4s ease-out; }
+@keyframes fold-flash { 0%, 30% { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); } }
 .settings-row {
   display: flex;
   align-items: center;
@@ -1130,15 +1214,9 @@ button.day-chat-title:hover { color: var(--accent); text-decoration: underline; 
 
 /* ---- keyboard shortcuts (settings) ------------------------------------------------------ */
 
-.settings-tabs { display: inline-flex; gap: 2px; padding: 2px; margin: -4px 0 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--sidebar); }
-.settings-tabs button { border: none; background: transparent; padding: 4px 14px; border-radius: 7px; color: var(--muted); cursor: pointer; }
-.settings-tabs button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 .dialog.settings.wide { width: min(880px, calc(100vw - 32px)); }
 .keys-body { max-height: min(62vh, 640px); overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .kb-head { position: sticky; top: 0; z-index: 1; padding-bottom: 8px; background: var(--panel); }
-.dialog .kb-filter { margin-top: 10px; height: 32px; }
-.kb-section { margin-top: 14px; }
-.kb-section h3 { margin: 0 0 2px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; }
 .kb-row {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.4fr) auto;
@@ -1182,9 +1260,7 @@ button.day-chat-title:hover { color: var(--accent); text-decoration: underline; 
 .conn-head { display: flex; align-items: flex-start; gap: 16px; }
 .conn-head .settings-hint { flex: 1; }
 .conn-head .btn { padding: 4px 12px; font-size: 12.5px; }
-.conn-section { margin-top: 18px; }
 .conn-section.loading { opacity: 0.6; }
-.conn-section h3 { margin: 0 0 2px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; }
 .conn-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .conn-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; }
 .conn-title { display: flex; align-items: center; gap: 7px; font-weight: 600; }
