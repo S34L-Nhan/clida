@@ -1,4 +1,4 @@
-/* The voice bridge protocol, version 1, as the Windows bridge speaks it (bridge/PROTOCOL.md; the
+/* The voice bridge protocol, version 2, as the Windows bridge speaks it (bridge/PROTOCOL.md; the
  * server's side is clida/voice/protocol.py, and both test against bridge/fixtures/messages.json).
  * Portable C: the tests build it on Linux too. */
 
@@ -9,9 +9,9 @@
 
 #include "json.h"
 
-#define PROTO_VERSION 1
-#define PROTO_MIN 1
-#define BRIDGE_VERSION "2.1.0"
+#define PROTO_VERSION 2
+#define PROTO_MIN 2 /* version 1 sent the token to whoever listened on the port */
+#define BRIDGE_VERSION "3.0.0"
 #define AUDIO_RATE 16000
 #define FRAME_BYTES (AUDIO_RATE * 2 / 10) /* 100 ms of s16le mono */
 #define AUDIO_HEADER 8
@@ -20,6 +20,7 @@
 #define CLOSE_REPLACED 4002
 #define CLOSE_PROTOCOL 4003
 #define CLOSE_TIMEOUT 4004
+#define CLOSE_UNAUTHORIZED 4005 /* the hello's proof was wrong: our token is another server run's */
 
 /* -- the hotkey: the same rules as clida/voice/protocol.py ----------------------------------- */
 
@@ -36,6 +37,31 @@ typedef struct {
 
 /* 1 and *out for a hotkey a bridge can register, 0 for anything else. */
 int hotkey_parse(const char *text, hotkey_t *out);
+
+/* -- proving the token (PROTOCOL.md#connecting) ---------------------------------------------- */
+
+#define NONCE_BYTES 16
+#define NONCE_HEX 32
+#define PROOF_HEX 64
+#define AUTH_SCHEME "Clida-Bridge"
+
+/* HMAC-SHA256 of msg with key into out; 1 if it worked. The platform's (Windows: BCrypt), so this
+ * file stays portable; the self-test gets it as a parameter. */
+typedef int (*hmac_sha256_fn)(const unsigned char *key, size_t key_len, const unsigned char *msg, size_t len,
+                              unsigned char out[32]);
+
+/* bytes as 2n lower-case hex digits and a NUL. */
+void hex_lower(const unsigned char *bytes, size_t n, char *out);
+/* Whether text is exactly digits lower-case hex digits. */
+int hex_is_lower(const char *text, size_t digits);
+/* "Clida-Bridge <nonce>" into out (cap bytes); 0 if the nonce is not 32 lower-case hex digits. */
+int auth_value(char *out, size_t cap, const char *nonce);
+/* The proof of role ("server" or "bridge"): hex(HMAC-SHA256(key, "clida-voice-<role> <bridge nonce>
+ * <server nonce>")). 0 if a nonce is malformed or the HMAC failed. */
+int proof_make(hmac_sha256_fn hmac, const unsigned char *key, size_t key_len, const char *role,
+               const char *bridge_nonce, const char *server_nonce, char out[PROOF_HEX + 1]);
+/* Whether two proofs are the same, in a time that does not depend on where they differ. */
+int proof_equal(const char *a, const char *b);
 
 /* -- audio -------------------------------------------------------------------------------- */
 
@@ -70,18 +96,19 @@ int server_msg_parse(const char *text, size_t len, server_msg *out);
 
 /* -- what the bridge sends (JSON into b) --------------------------------------------------- */
 
-void msg_hello(sbuf *b, const char *os);
+void msg_hello(sbuf *b, const char *os, const char *proof);
 void msg_simple(sbuf *b, const char *type); /* ping, pong */
 void msg_hotkey(sbuf *b, int down);
 void msg_rec_started(sbuf *b, unsigned id);
 void msg_rec_ended(sbuf *b, unsigned id, unsigned long frames, const char *reason);
 void msg_status(sbuf *b, const char *mic, const char *hotkey, const char *const *devices, int count, const char *device);
-void msg_error(sbuf *b, const char *code, const char *message);
+void msg_error(sbuf *b, const char *code, const char *message, unsigned id); /* id: the recording it ended, 0: none */
 void msg_device(sbuf *b, const char *device); /* the microphone chosen in the menu; "": the default */
 
 /* -- the self-test: the examples of bridge/fixtures/messages.json ----------------------------- */
 
-/* Writes a line per check into log; returns the number of checks failed. */
-int selftest_run(const char *fixtures, size_t len, sbuf *log);
+/* Writes a line per check into log; returns the number of checks failed. hmac: to check the proofs
+ * of the examples (auth) in full; NULL checks only how they are put together. */
+int selftest_run(const char *fixtures, size_t len, sbuf *log, hmac_sha256_fn hmac);
 
 #endif

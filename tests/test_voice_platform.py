@@ -127,8 +127,18 @@ def winpath(path) -> str:
     return subprocess.run(["wslpath", "-w", str(path)], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def skip_if_stale():
+    """The installed bridge may be older than these sources (built again when the server starts it)."""
+    if not os.environ.get("CLIDA_TEST_BRIDGE_EXE") and launch.stale():
+        raise unittest.SkipTest("the installed bridge is older than its sources: the server builds it again at its "
+                                "next start, or set CLIDA_TEST_BRIDGE_EXE")
+
+
 @unittest.skipUnless(EXE, "the Windows bridge runs only on WSL, once built (clida voice install)")
 class WindowsBridge(unittest.TestCase):
+    def setUp(self):
+        skip_if_stale()
+
     def test_selftest(self):
         folder = Path(tempfile.mkdtemp(dir=EXE.parent))
         self.addCleanup(lambda: __import__("shutil").rmtree(folder, True))
@@ -167,6 +177,7 @@ class WindowsSession(unittest.TestCase):
     """The real bridge against a real server: hello, its status, a recording (opt-in), bye."""
 
     def setUp(self):
+        skip_if_stale()
         S.reset()
         settings.SETTINGS_FILE.unlink(missing_ok=True)
         self.addCleanup(settings.SETTINGS_FILE.unlink, missing_ok=True)
@@ -218,7 +229,7 @@ class WindowsSession(unittest.TestCase):
     def test_session(self):
         self.wait(lambda: self.state()["bridge"].get("hotkey"))  # connected, and its status came
         bridge = self.state()["bridge"]
-        self.assertEqual((bridge["os"].split()[0], bridge["protocol"], bridge["hotkey"]), ("windows", 1, "registered"))
+        self.assertEqual((bridge["os"].split()[0], bridge["protocol"], bridge["hotkey"]), ("windows", 2, "registered"))
         self.assertIn(bridge["mic"], ("ok", "denied", "missing"))
         self.assertIsInstance(bridge["devices"], list)
 

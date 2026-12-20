@@ -575,7 +575,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- voice input (clida/voice) ----------------------------------------------------------
 
-    def _websocket(self):
+    def _websocket(self, headers: dict = None):
         """Answer the upgrade and hand back the WebSocket; this connection serves nothing else after."""
         key = self.headers.get("Sec-WebSocket-Key")
         if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
@@ -584,18 +584,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Upgrade", "websocket")
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", ws.accept_value(key))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.close_connection = True
         return ws.WebSocket(self.connection, self.rfile)
 
     def _voice_bridge(self):
         # A browser always sends Origin with a WebSocket: none here means no web page, whatever it knows.
-        if self.headers.get("Origin") is not None or not voice_bridge.authorized(self.headers.get("Authorization")):
+        # The bridge proves it knows its token in the hello; the server proves it here (challenge()).
+        challenge = voice_bridge.challenge(self.headers.get("Authorization"))
+        if self.headers.get("Origin") is not None or challenge is None:
             return self._send(403, b"forbidden", "text/plain")
         if not effective(self.desk.settings.snapshot(), "voice"):
             raise feature_refused("voice")
-        sock = self._websocket()
-        voice_bridge.serve_bridge(sock, self.connection, self.desk.voice)
+        sock = self._websocket(challenge.headers())
+        voice_bridge.serve_bridge(sock, self.connection, self.desk.voice, challenge)
 
     def route_voice_start_bridge(self):
         self._send_json(200, self.desk.voice_bridge.start(force=True))

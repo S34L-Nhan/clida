@@ -1,5 +1,9 @@
-/* See mic.h. Windows converts from what the device records (WAVE_MAPPER and the format asked for).
- * A thread waits on the driver's event and hands every filled buffer on, in the order filled. */
+/* See mic.h. Windows converts from what the device records (the wave mapper, and the format asked
+ * for). A thread waits on the driver's event and hands every filled buffer on, in the order filled.
+ *
+ * Two locks: ctl is held through a whole start or stop, the wait for that thread included, so a stop
+ * never overlaps the next start (and closes its device); lock is the buffers', between the thread's
+ * harvest and a stop. */
 
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -11,84 +15,131 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #ifndef DRV_QUERYFUNCTIONINSTANCEID
 #define DRV_QUERYFUNCTIONINSTANCEID (DRV_RESERVED + 17)
 #define DRV_QUERYFUNCTIONINSTANCEIDSIZE (DRV_RESERVED + 18)
 #endif
 
+#include "log.h"
 #include "mic.h"
 #include "protocol.h"
 
 #define BUFFERS 4
+#define FIRST_WAIT_MS 5000 /* for the first buffer after opening */
+#define NEXT_WAIT_MS 2000 /* between buffers after that */
 
-static CRITICAL_SECTION lock;
+static CRITICAL_SECTION ctl, lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static HWAVEIN handle;
 static WAVEHDR headers[BUFFERS];
 static unsigned char memory[BUFFERS][FRAME_BYTES];
 static HANDLE ready, thread;
-static volatile LONG running;
+static volatile LONG running, generation;
 static int next;
 static mic_data on_data;
 static void *on_user;
-static volatile ULONGLONG last_data;
+static volatile ULONGLONG opened, last_data; /* last_data 0: nothing came yet */
 
 static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
     (void)o; (void)p; (void)c;
+    InitializeCriticalSection(&ctl);
     InitializeCriticalSection(&lock);
     return TRUE;
 }
 
+/* text as UTF-8 into out (size bytes), cut between two characters if it must be. */
+static int to_utf8(const wchar_t *text, char *out, int size) {
+    int need = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
+    if (need <= 0) return 0;
+    char *all = malloc((size_t)need);
+    if (!all) return 0;
+    size_t n = 0;
+    if (WideCharToMultiByte(CP_UTF8, 0, text, -1, all, need, NULL, NULL) > 0) {
+        n = utf8_fit(all, (size_t)size - 1);
+        memcpy(out, all, n);
+        out[n] = '\0';
+    }
+    free(all);
+    return n > 0;
+}
+
 /* The device's whole name, as Windows' sound settings show it: waveIn cuts its own at 31
  * characters. From the waveIn device to its endpoint, and the endpoint's friendly name. */
-static int friendly_name(UINT index, char *out, int size) {
+static int friendly_name(IMMDeviceEnumerator *devices, UINT index, char *out, int size) {
     ULONG bytes = 0;
-    if (waveInMessage((HWAVEIN)(UINT_PTR)index, DRV_QUERYFUNCTIONINSTANCEIDSIZE, (DWORD_PTR)&bytes, 0) != MMSYSERR_NOERROR ||
+    if (!devices ||
+        waveInMessage((HWAVEIN)(UINT_PTR)index, DRV_QUERYFUNCTIONINSTANCEIDSIZE, (DWORD_PTR)&bytes, 0) != MMSYSERR_NOERROR ||
         bytes < sizeof(wchar_t) || bytes > 4096)
         return 0;
     wchar_t *id = calloc(1, bytes + sizeof(wchar_t));
     if (!id) return 0;
     int ok = 0;
     if (waveInMessage((HWAVEIN)(UINT_PTR)index, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)id, bytes) == MMSYSERR_NOERROR) {
-        HRESULT init = CoInitializeEx(NULL, COINIT_MULTITHREADED); /* or the thread has COM already */
-        IMMDeviceEnumerator *devices = NULL;
         IMMDevice *device = NULL;
         IPropertyStore *store = NULL;
         PROPVARIANT value;
         PropVariantInit(&value);
-        if (SUCCEEDED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&devices)) &&
-            SUCCEEDED(IMMDeviceEnumerator_GetDevice(devices, id, &device)) &&
+        if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(devices, id, &device)) &&
             SUCCEEDED(IMMDevice_OpenPropertyStore(device, STGM_READ, &store)) &&
             SUCCEEDED(IPropertyStore_GetValue(store, &PKEY_Device_FriendlyName, &value)) && value.vt == VT_LPWSTR &&
             value.pwszVal)
-            ok = WideCharToMultiByte(CP_UTF8, 0, value.pwszVal, -1, out, size, NULL, NULL) > 0;
+            ok = to_utf8(value.pwszVal, out, size);
         PropVariantClear(&value);
         if (store) IPropertyStore_Release(store);
         if (device) IMMDevice_Release(device);
-        if (devices) IMMDeviceEnumerator_Release(devices);
-        if (SUCCEEDED(init)) CoUninitialize();
     }
     free(id);
     return ok;
 }
 
-int mic_devices(char names[][128], int max) {
+int mic_devices(mic_device *out, int max) {
     UINT count = waveInGetNumDevs();
+    HRESULT init = CoInitializeEx(NULL, COINIT_MULTITHREADED); /* or the thread has COM already */
+    IMMDeviceEnumerator *devices = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&devices)))
+        devices = NULL; /* waveIn's own names, then */
     int n = 0;
     for (UINT i = 0; i < count && n < max; i++) {
         WAVEINCAPSW caps;
         if (waveInGetDevCapsW(i, &caps, sizeof caps) != MMSYSERR_NOERROR) continue;
-        if (!friendly_name(i, names[n], 128) && !WideCharToMultiByte(CP_UTF8, 0, caps.szPname, -1, names[n], 128, NULL, NULL))
-            continue;
+        mic_device *d = &out[n];
+        if (!friendly_name(devices, i, d->name, sizeof d->name) && !to_utf8(caps.szPname, d->name, sizeof d->name)) continue;
+        d->index = i; /* not n: a device skipped above leaves a gap */
+        wcsncpy(d->short_name, caps.szPname, sizeof d->short_name / sizeof *d->short_name - 1);
+        d->short_name[sizeof d->short_name / sizeof *d->short_name - 1] = L'\0';
         n++;
     }
+    if (devices) IMMDeviceEnumerator_Release(devices);
+    if (SUCCEEDED(init)) CoUninitialize();
     return n;
 }
 
-int mic_matches(const char *name, const char *device) {
-    /* A name chosen before may be waveIn's cut one: either may hold the other. */
-    return device && *device && (strstr(name, device) || strstr(device, name));
+/* Whether hay holds needle, in any case (of ASCII letters; the rest as it is). */
+static int holds(const char *hay, const char *needle) {
+    size_t n = strlen(needle), m = strlen(hay);
+    for (size_t at = 0; n && at + n <= m; at++) {
+        size_t i = 0;
+        while (i < n) {
+            unsigned char a = (unsigned char)hay[at + i], b = (unsigned char)needle[i];
+            if (a >= 'A' && a <= 'Z') a = (unsigned char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (unsigned char)(b + 32);
+            if (a != b) break;
+            i++;
+        }
+        if (i == n) return 1;
+    }
+    return 0;
+}
+
+int mic_find(const mic_device *list, int count, const char *device) {
+    if (!device || !*device) return -1;
+    for (int i = 0; i < count; i++)
+        if (strcmp(list[i].name, device) == 0) return i;
+    for (int i = 0; i < count; i++)
+        if (holds(list[i].name, device) || holds(device, list[i].name)) return i;
+    return -1;
 }
 
 static int denied_in(HKEY root, const wchar_t *path) {
@@ -105,7 +156,7 @@ int mic_denied(void) {
            denied_in(HKEY_LOCAL_MACHINE, store) || denied_in(HKEY_LOCAL_MACHINE, desktop);
 }
 
-/* The buffers done, in order; put back in the queue while recording goes on. With the lock held. */
+/* The buffers done, in order; put back in the queue while recording goes on. With lock held. */
 static void harvest(int requeue) {
     for (int k = 0; k < BUFFERS; k++) {
         WAVEHDR *h = &headers[next];
@@ -122,17 +173,21 @@ static void harvest(int requeue) {
     }
 }
 
-static DWORD WINAPI loop(LPVOID unused) {
-    (void)unused;
-    while (running) {
-        WaitForSingleObject(ready, 200);
+/* The recording's thread; param: the start it belongs to, so a thread a stop gave up waiting for
+ * never takes the buffers of the next. */
+static DWORD WINAPI loop(LPVOID param) {
+    LONG mine = (LONG)(INT_PTR)param;
+    HANDLE event = ready; /* set before this thread starts, closed only after it ends (or was given up) */
+    while (running && generation == mine) {
+        if (WaitForSingleObject(event, 200) == WAIT_FAILED) break; /* a wait that fails at once must not spin */
         EnterCriticalSection(&lock);
-        if (running && handle) harvest(1);
+        if (running && generation == mine && handle) harvest(1);
         LeaveCriticalSection(&lock);
     }
     return 0;
 }
 
+/* With ctl held. */
 static void stop_locked(int deliver) {
     if (!handle) return;
     running = 0;
@@ -140,51 +195,50 @@ static void stop_locked(int deliver) {
     thread = NULL;
     if (t) {
         SetEvent(ready);
-        LeaveCriticalSection(&lock); /* the loop takes the lock to deliver */
-        WaitForSingleObject(t, 2000);
-        EnterCriticalSection(&lock);
+        if (WaitForSingleObject(t, 2000) != WAIT_OBJECT_0) log_line("microphone: its thread did not end in time");
         CloseHandle(t);
     }
+    EnterCriticalSection(&lock); /* a harvest under way ends first */
     waveInReset(handle); /* every buffer comes back, the one being filled with what it has */
     if (deliver) harvest(0);
     for (int i = 0; i < BUFFERS; i++) waveInUnprepareHeader(handle, &headers[i], sizeof headers[i]);
     waveInClose(handle);
     handle = NULL;
-    CloseHandle(ready);
-    ready = NULL;
     on_data = NULL;
     on_user = NULL;
+    LeaveCriticalSection(&lock);
+    CloseHandle(ready);
+    ready = NULL;
 }
 
 void mic_stop(int deliver) {
     InitOnceExecuteOnce(&once, init, NULL, NULL);
-    EnterCriticalSection(&lock);
+    EnterCriticalSection(&ctl);
     stop_locked(deliver);
-    LeaveCriticalSection(&lock);
+    LeaveCriticalSection(&ctl);
 }
 
-const char *mic_start(const char *device, mic_data data, void *user) {
-    InitOnceExecuteOnce(&once, init, NULL, NULL);
-    EnterCriticalSection(&lock);
-    stop_locked(0);
-    const char *error = NULL;
-    char names[MIC_DEVICES_MAX][128];
-    int count = mic_devices(names, MIC_DEVICES_MAX);
-    if (mic_denied()) {
-        error = "mic_denied";
-        goto out;
-    }
-    if (count == 0) {
-        error = "mic_missing";
-        goto out;
-    }
-    UINT id = WAVE_MAPPER;
-    for (int i = 0; i < count; i++) {
-        if (mic_matches(names[i], device)) {
-            id = (UINT)i;
-            break;
-        }
-    }
+/* The waveIn ID of device now: its index if waveIn's name there is still its own, else where that
+ * name went (a device plugged in or out since the list was made); WAVE_MAPPER if it is gone. */
+static UINT device_id(const mic_device *device) {
+    WAVEINCAPSW caps;
+    if (waveInGetDevCapsW(device->index, &caps, sizeof caps) == MMSYSERR_NOERROR && wcscmp(caps.szPname, device->short_name) == 0)
+        return device->index;
+    UINT count = waveInGetNumDevs();
+    for (UINT i = 0; i < count; i++)
+        if (waveInGetDevCapsW(i, &caps, sizeof caps) == MMSYSERR_NOERROR && wcscmp(caps.szPname, device->short_name) == 0)
+            return i;
+    log_line("microphone: the one chosen is gone, Windows' default instead");
+    return WAVE_MAPPER;
+}
+
+/* With ctl held, and nothing open. */
+static const char *open_locked(const mic_device *device, mic_data data, void *user) {
+    if (mic_denied()) return "mic_denied";
+    if (waveInGetNumDevs() == 0) return "mic_missing";
+    UINT id = device ? device_id(device) : WAVE_MAPPER;
+    /* A device of its own through the mapper too: it converts to 16 kHz mono if the driver offers neither. */
+    DWORD flags = CALLBACK_EVENT | (id != WAVE_MAPPER ? WAVE_MAPPED : 0);
     WAVEFORMATEX format;
     memset(&format, 0, sizeof format);
     format.wFormatTag = WAVE_FORMAT_PCM;
@@ -194,17 +248,14 @@ const char *mic_start(const char *device, mic_data data, void *user) {
     format.nBlockAlign = 2;
     format.nAvgBytesPerSec = AUDIO_RATE * 2;
     ready = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!ready) {
-        error = "mic_error";
-        goto out;
-    }
-    MMRESULT rc = waveInOpen(&handle, id, &format, (DWORD_PTR)ready, 0, CALLBACK_EVENT);
+    if (!ready) return "mic_error";
+    MMRESULT rc = waveInOpen(&handle, id, &format, (DWORD_PTR)ready, 0, flags);
     if (rc != MMSYSERR_NOERROR) {
         handle = NULL;
         CloseHandle(ready);
         ready = NULL;
-        error = rc == MMSYSERR_BADDEVICEID || rc == MMSYSERR_NODRIVER ? "mic_missing" : "mic_error";
-        goto out;
+        log_line("microphone: cannot open it (%u)", (unsigned)rc);
+        return rc == MMSYSERR_BADDEVICEID || rc == MMSYSERR_NODRIVER ? "mic_missing" : "mic_error";
     }
     on_data = data;
     on_user = user;
@@ -216,27 +267,33 @@ const char *mic_start(const char *device, mic_data data, void *user) {
         waveInAddBuffer(handle, &headers[i], sizeof headers[i]);
     }
     next = 0;
-    last_data = GetTickCount64();
+    last_data = 0;
+    opened = GetTickCount64();
+    LONG mine = InterlockedIncrement(&generation);
     running = 1;
     if (waveInStart(handle) != MMSYSERR_NOERROR) {
         stop_locked(0);
-        error = "mic_error";
-        goto out;
+        return "mic_error";
     }
-    thread = CreateThread(NULL, 0, loop, NULL, 0, NULL);
+    thread = CreateThread(NULL, 0, loop, (LPVOID)(INT_PTR)mine, 0, NULL);
     if (!thread) {
         stop_locked(0);
-        error = "mic_error";
+        return "mic_error";
     }
-out:
-    LeaveCriticalSection(&lock);
+    return NULL;
+}
+
+const char *mic_start(const mic_device *device, mic_data data, void *user) {
+    InitOnceExecuteOnce(&once, init, NULL, NULL);
+    EnterCriticalSection(&ctl);
+    stop_locked(0);
+    const char *error = open_locked(device, data, user);
+    LeaveCriticalSection(&ctl);
     return error;
 }
 
-int mic_recording(void) {
-    return running != 0;
-}
-
-unsigned long mic_silent_ms(void) {
-    return running ? (unsigned long)(GetTickCount64() - last_data) : 0;
+int mic_stalled(void) {
+    if (!running) return 0;
+    ULONGLONG now = GetTickCount64(), last = last_data;
+    return last ? now - last > NEXT_WAIT_MS : now - opened > FIRST_WAIT_MS;
 }

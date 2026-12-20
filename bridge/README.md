@@ -18,18 +18,18 @@ C11 and the Win32 API only: no runtime to install, no third-party code. `clida v
 
 | File | What it does |
 |---|---|
-| `main.c` | Entry point (one instance at a time), the bridge's logic between server, hotkey and microphone, and `--selftest` |
-| `link.c` | The WebSocket over WinHTTP (no proxy: localhost must not go through a company proxy; at most a few seconds for the upgrade, since WSL's relay may take a connection to a port it does not know yet and never answer): hello, pings, connecting again, giving up |
-| `mic.c` | `waveIn` at 16 kHz, 16 bits, mono, buffers of 100 ms, open only while recording; the privacy setting checked first; the microphones' whole names from the endpoint behind each waveIn device (waveIn's own stop at 31 characters) |
-| `tray.c` | The notification area icon, drawn in code (grey: not connected, green: ready, red: recording, amber: a problem), its menu (the microphones to choose from, quit), and bringing CLIDA's window to the front |
-| `json.c` | A small JSON reader and writer, bounds-checked |
-| `protocol.c` | Messages, audio frames, the hotkey's rules (the same as `clida/voice/protocol.py`), the self-test |
+| `main.c` | Entry point (one bridge per server port, the newest: a new one tells the one running for its port to end, and takes over), the bridge's logic between server, hotkey and microphone, and `--selftest` |
+| `link.c` | The WebSocket over WinHTTP (no proxy: localhost must not go through a company proxy; at most a few seconds for the upgrade, since WSL's relay may take a connection to a port it does not know yet and never answer), to this machine only: both sides proving the token (HMAC-SHA256 with BCrypt) before anything is sent, hello, pings, connecting again, giving up |
+| `mic.c` | `waveIn` at 16 kHz, 16 bits, mono, buffers of 100 ms (through the wave mapper, also for a chosen device, so the driver need not offer that format), open only while recording; the privacy setting checked first; the microphones' whole names from the endpoint behind each waveIn device (waveIn's own stop at 31 characters), looked up when the config comes and when a device is plugged in or out, not for each recording |
+| `tray.c` | The notification area icon, drawn in code (grey: not connected, green: ready, red: recording, amber: a problem), its menu (the microphones to choose from, quit), and bringing CLIDA's window (Edge or Chrome only) to the front, or flashing it in the taskbar where Windows refuses that |
+| `json.c` | A small JSON reader and writer, bounds-checked; what it writes is UTF-8, whatever it gets |
+| `protocol.c` | Messages, audio frames, the hotkey's rules (the same as `clida/voice/protocol.py`), the proofs' form (the HMAC itself is the platform's), the self-test |
 
-The hotkey is `RegisterHotKey` on the bridge's hidden window; letting go is noticed with `GetAsyncKeyState` for that one key, only while it is held. `json.c` and `protocol.c` are portable: `tests/test_voice_platform.py` builds them on Linux with the address and undefined-behaviour sanitizers, runs the self-test and feeds them broken messages.
+The hotkey is `RegisterHotKey` on the bridge's hidden window; letting go is noticed with `GetAsyncKeyState` for that one key, only while it is held. `json.c` and `protocol.c` are portable: `tests/test_voice_platform.py` builds them on Linux with the address and undefined-behaviour sanitizers, runs the self-test (the proofs with an HMAC of the test's own) and feeds them broken messages.
 
-It keeps a log next to itself, `bridge.log` (new at each start, at most 256 KB): its connections, the hotkey and the microphone, never audio, text or the token.
+It keeps a log next to itself, `bridge.log` (new at each start, at most 256 KB; `bridge-<port>.log` while a bridge for another port writes that one): its connections, the hotkey and the microphone, never audio, text or the token.
 
-The server starts the bridge with `Start-Process`, the URL and token in its environment by way of `WSLENV`. It ends on the server's `bye`, when the server refuses it, when another bridge takes over, after ten minutes without reaching the server, or from its icon's menu.
+The server starts the bridge with `Start-Process`, the URL and token in its environment by way of `WSLENV`; the bridge takes the token out of its environment, and refuses a URL whose host is not this machine. It ends on the server's `bye` or its close for stopping or switching voice input off, when the server refuses it (403, or 4005: the token is an earlier run's), when another bridge takes over (on the server, or a newer one for its port on this machine), after ten minutes without a connection that held, or from its icon's menu.
 
 `clida voice install` builds it; `clida-voice.exe --selftest <path to messages.json> <result file>` checks it against the examples, and `tests/test_voice_platform.py` runs that and a session with a real server. `clida-voice.exe --devices <file>` writes the microphones it sees, also while another bridge runs.
 

@@ -3,12 +3,16 @@
 On WSL that is the Windows bridge (bridge/windows): C, Win32 only, compiled in WSL with MinGW-w64
 (statically, one .exe without DLLs) into %LOCALAPPDATA%\\clida\\voice-bridge, and started with
 Start-Process. Its token goes along in the environment (WSLENV), never on a command
-line or the Windows disk. On macOS there is no bridge yet (bridge/macos/README.md).
+line or the Windows disk. Next to the .exe a stamp names the sources it was built from: when they
+changed (a CLIDA update), the bridge is built again before it is started, since an old one may not
+speak the server's protocol any more. On macOS there is no bridge yet (bridge/macos/README.md).
 
 This module and install.py are the only places in clida/voice that know a platform; the core, the
 protocol and the endpoint do not (tests/test_voice_platform.py).
 """
 
+import base64
+import hashlib
 import os
 import shutil
 import subprocess
@@ -26,8 +30,9 @@ SOURCES = ROOT / "bridge" / "windows"
 EXE = "clida-voice.exe"
 CC = "x86_64-w64-mingw32-gcc"  # Debian and Ubuntu: apt install mingw-w64
 CFLAGS = ("-std=c11", "-O2", "-Wall", "-Wextra", "-municode", "-mwindows", "-static", "-s")
-LIBS = ("-lwinhttp", "-lwinmm", "-lshell32", "-lgdi32", "-luser32", "-ladvapi32", "-lole32", "-lm")
+LIBS = ("-lwinhttp", "-lwinmm", "-lshell32", "-lgdi32", "-luser32", "-ladvapi32", "-lole32", "-lbcrypt", "-lm")
 RETRY = 20  # seconds between two starts, so a bridge that cannot connect is not started again and again
+STAMP = EXE + ".src"  # the digest of the sources the .exe was built from
 
 
 def supported() -> bool:
@@ -35,10 +40,22 @@ def supported() -> bool:
     return locate.on_wsl()
 
 
-def _powershell(command: str, env: dict = None, timeout: float = 30) -> str:
+def _powershell(command: str, env: dict = None, timeout: float = 30, check: bool = False) -> str:
+    """What the command wrote. check: a failing command (exit code, or an error PowerShell wrote)
+    raises OSError with its message."""
     done = subprocess.run([locate.POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", command],
                           env=env, cwd="/mnt/c", stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+    if check and (done.returncode or done.stderr.strip()):
+        message = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise OSError((message[0] if message else f"exit {done.returncode}")[:300])
     return done.stdout.decode("utf-8", "replace").strip()
+
+
+def _powershell_text(expression: str) -> str:
+    """A string PowerShell computes, through base64: its console output mangles umlauts on the way
+    into WSL (a user folder like C:\\Users\\Jürgen), as locate.py says."""
+    out = _powershell(f"[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]({expression})))")
+    return base64.b64decode(out).decode("utf-8") if out else ""
 
 
 def _wslpath(flag: str, path: str) -> str:
@@ -52,7 +69,7 @@ def windows_home() -> Path:
     """%LOCALAPPDATA%\\clida\\voice-bridge, as a path in WSL."""
     global _home
     if _home is None:
-        local = _powershell("[Environment]::GetFolderPath('LocalApplicationData')")
+        local = _powershell_text("[Environment]::GetFolderPath('LocalApplicationData')")
         if not local:
             raise OSError("LOCALAPPDATA not found")
         _home = Path(_wslpath("-u", local)) / "clida" / "voice-bridge"
@@ -66,10 +83,41 @@ def built() -> bool:
         return False
 
 
+def sources_digest() -> str:
+    """What the bridge is built from, and how: a new CLIDA with other sources builds it again."""
+    digest = hashlib.sha256(" ".join(CFLAGS + LIBS).encode())
+    for path in sorted(SOURCES.glob("*.[ch]")):
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()
+
+
+def stale() -> bool:
+    """Whether the .exe there was built from other sources than CLIDA's now (or from unknown ones)."""
+    try:
+        return (windows_home() / STAMP).read_text().strip() != sources_digest()
+    except OSError:
+        return True
+
+
 def stop_running():
-    """End a running bridge, so its file can be replaced; the server starts it again."""
-    _powershell("Get-Process -Name clida-voice -ErrorAction SilentlyContinue | Stop-Process -Force")
+    """End the bridge started from this .exe (not another CLIDA's), so its file can be replaced."""
+    env = dict(os.environ, CLIDA_BRIDGE_EXE=_wslpath("-w", str(windows_home() / EXE)))
+    env["WSLENV"] = ":".join(filter(None, [env.get("WSLENV"), "CLIDA_BRIDGE_EXE"]))
+    _powershell("Get-Process -Name clida-voice -ErrorAction SilentlyContinue | "
+                "Where-Object { $_.Path -eq $env:CLIDA_BRIDGE_EXE } | Stop-Process -Force", env=env)
     time.sleep(0.5)
+
+
+def _replace(source: Path, target: Path):
+    """os.replace, a few times: Windows may hold the file of a process that just ended for a moment."""
+    for attempt in range(10):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.5)
 
 
 def compiler():
@@ -96,7 +144,8 @@ def build(say=print):
             stop_running()
         fresh = home / (EXE + ".new")
         shutil.copyfile(out, fresh)
-        os.replace(fresh, target)
+        _replace(fresh, target)
+        (home / STAMP).write_text(sources_digest())
     return target
 
 
@@ -115,8 +164,9 @@ class Launcher:
         return effective(self._settings(), "voice") and supported()
 
     def start_soon(self):
-        """Start the bridge in the background if it is wanted, built, and not connected."""
-        if self.wanted():
+        """Start the bridge in the background if it is wanted, built, and not connected; one such
+        thread at a time (each settings change asks)."""
+        if self.wanted() and not self._connected() and not self._lock.locked():
             threading.Thread(target=self.start, name="voice-bridge-start", daemon=True).start()
 
     def start(self, force: bool = False) -> dict:
@@ -130,6 +180,14 @@ class Launcher:
                 return {"started": False, "reason": "recently"}
             if not built():
                 return {"started": False, "reason": "not_built"}
+            if stale():
+                if not compiler():
+                    return {"started": False, "reason": "not_built"}  # an old bridge would not connect
+                try:
+                    build(say=lambda text: None)
+                except (OSError, subprocess.SubprocessError) as e:
+                    traceback.print_exc()
+                    return {"started": False, "reason": "error", "message": str(e)}
             self._last = time.monotonic()
             env = dict(os.environ)
             env.update(CLIDA_BRIDGE_URL=f"ws://127.0.0.1:{self.port}/ws/voice/bridge",
@@ -137,7 +195,8 @@ class Launcher:
                        WSLENV=":".join(filter(None, [env.get("WSLENV"), "CLIDA_BRIDGE_URL", "CLIDA_BRIDGE_TOKEN",
                                                     "CLIDA_BRIDGE_EXE"])))
             try:
-                _powershell("Start-Process -FilePath $env:CLIDA_BRIDGE_EXE", env=env)
+                # Blocked (SmartScreen, AppLocker, a virus scanner): PowerShell says so, and so do we.
+                _powershell("Start-Process -FilePath $env:CLIDA_BRIDGE_EXE -ErrorAction Stop", env=env, check=True)
             except (OSError, subprocess.SubprocessError) as e:
                 traceback.print_exc()
                 return {"started": False, "reason": "error", "message": str(e)}

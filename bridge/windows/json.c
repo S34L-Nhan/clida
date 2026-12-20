@@ -295,6 +295,44 @@ int json_int(const jval *v, long long *out) {
     return 1;
 }
 
+/* -- UTF-8 --------------------------------------------------------------------------------- */
+
+size_t utf8_char(const char *p, size_t avail) {
+    const unsigned char *s = (const unsigned char *)p;
+    if (!avail) return 0;
+    if (s[0] < 0x80) return 1;
+    /* The second byte's range per lead byte (RFC 3629): no overlong forms, no surrogates, no more than U+10FFFF. */
+    unsigned char lo = 0x80, hi = 0xBF;
+    size_t n;
+    if (s[0] >= 0xC2 && s[0] <= 0xDF) n = 2;
+    else if (s[0] >= 0xE0 && s[0] <= 0xEF) {
+        n = 3;
+        if (s[0] == 0xE0) lo = 0xA0;
+        if (s[0] == 0xED) hi = 0x9F;
+    } else if (s[0] >= 0xF0 && s[0] <= 0xF4) {
+        n = 4;
+        if (s[0] == 0xF0) lo = 0x90;
+        if (s[0] == 0xF4) hi = 0x8F;
+    } else {
+        return 0;
+    }
+    if (avail < n || s[1] < lo || s[1] > hi) return 0;
+    for (size_t i = 2; i < n; i++)
+        if ((s[i] & 0xC0) != 0x80) return 0;
+    return n;
+}
+
+size_t utf8_fit(const char *text, size_t max) {
+    size_t len = strlen(text), at = 0;
+    while (at < len) {
+        size_t k = utf8_char(text + at, len - at);
+        if (!k) k = 1; /* not UTF-8: one byte, which sb_str replaces */
+        if (at + k > max) break;
+        at += k;
+    }
+    return at;
+}
+
 /* -- writing ------------------------------------------------------------------------------- */
 
 void sb_init(sbuf *b) {
@@ -331,23 +369,34 @@ void sb_raw(sbuf *b, const char *text) {
 }
 
 void sb_str(sbuf *b, const char *utf8text) {
+    size_t len = strlen(utf8text);
     sb_mem(b, "\"", 1);
-    for (const unsigned char *p = (const unsigned char *)utf8text; *p; p++) {
+    for (size_t i = 0; i < len;) {
+        unsigned char c = (unsigned char)utf8text[i];
         char esc[8];
-        switch (*p) {
+        if (c >= 0x80) {
+            /* A broken byte would make the receiver refuse the whole message (and close the connection). */
+            size_t k = utf8_char(utf8text + i, len - i);
+            if (k) sb_mem(b, utf8text + i, k);
+            else sb_mem(b, "\\ufffd", 6);
+            i += k ? k : 1;
+            continue;
+        }
+        switch (c) {
             case '"': sb_mem(b, "\\\"", 2); break;
             case '\\': sb_mem(b, "\\\\", 2); break;
             case '\n': sb_mem(b, "\\n", 2); break;
             case '\r': sb_mem(b, "\\r", 2); break;
             case '\t': sb_mem(b, "\\t", 2); break;
             default:
-                if (*p < 0x20) {
-                    snprintf(esc, sizeof esc, "\\u%04x", *p);
+                if (c < 0x20) {
+                    snprintf(esc, sizeof esc, "\\u%04x", c);
                     sb_mem(b, esc, 6);
                 } else {
-                    sb_mem(b, (const char *)p, 1);
+                    sb_mem(b, (const char *)&utf8text[i], 1);
                 }
         }
+        i++;
     }
     sb_mem(b, "\"", 1);
 }

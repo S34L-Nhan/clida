@@ -10,13 +10,15 @@
 
 static const char *const MODIFIERS[] = { "ctrl", "alt", "shift", "win" };
 static const unsigned MOD_FLAGS[] = { MOD_CONTROL_, MOD_ALT_, MOD_SHIFT_, MOD_WIN_ };
+/* No Pause: Windows reports it pressed and let go at once, so it cannot be held. */
 static const struct { const char *name; unsigned vk; } NAMED[] = {
     { "space", 0x20 }, { "insert", 0x2D }, { "delete", 0x2E }, { "home", 0x24 }, { "end", 0x23 },
     { "pageup", 0x21 }, { "pagedown", 0x22 }, { "up", 0x26 }, { "down", 0x28 }, { "left", 0x25 },
-    { "right", 0x27 }, { "pause", 0x13 }, { "scrolllock", 0x91 },
+    { "right", 0x27 }, { "scrolllock", 0x91 },
 };
 
-/* The virtual-key code of a key name, or 0. *alone: it needs no modifier. */
+/* The virtual-key code of a key name, or 0. *alone: it types nothing, so it needs no modifier (or
+ * Shift only); any other key needs Ctrl, Alt or Win, or it could not be typed any more. */
 static unsigned key_code(const char *key, int *alone) {
     size_t n = strlen(key);
     *alone = 0;
@@ -34,11 +36,16 @@ static unsigned key_code(const char *key, int *alone) {
     }
     for (size_t i = 0; i < sizeof NAMED / sizeof *NAMED; i++) {
         if (strcmp(key, NAMED[i].name) == 0) {
-            *alone = strcmp(key, "pause") == 0 || strcmp(key, "scrolllock") == 0 || strcmp(key, "insert") == 0;
+            *alone = strcmp(key, "scrolllock") == 0 || strcmp(key, "insert") == 0;
             return NAMED[i].vk;
         }
     }
     return 0;
+}
+
+/* What Python's str.strip() takes off, as far as ASCII goes (anything else is no key name anyway). */
+static int blank(char c) {
+    return c == ' ' || (c >= '\t' && c <= '\r') || (c >= 0x1C && c <= 0x1F);
 }
 
 int hotkey_parse(const char *text, hotkey_t *out) {
@@ -49,9 +56,9 @@ int hotkey_parse(const char *text, hotkey_t *out) {
     for (;;) {
         const char *plus = strchr(p, '+');
         const char *stop = plus ? plus : p + strlen(p);
-        while (p < stop && *p == ' ') p++;
+        while (p < stop && blank(*p)) p++;
         const char *e = stop;
-        while (e > p && e[-1] == ' ') e--;
+        while (e > p && blank(e[-1])) e--;
         size_t n = (size_t)(e - p);
         if (count == 8 || n >= sizeof parts[0]) return 0;
         for (size_t i = 0; i < n; i++) {
@@ -76,7 +83,7 @@ int hotkey_parse(const char *text, hotkey_t *out) {
         if (found < 0 || (mods & MOD_FLAGS[found])) return 0; /* unknown, or said twice */
         mods |= MOD_FLAGS[found];
     }
-    if (!mods && !alone) return 0; /* a key that types needs a modifier */
+    if (!(mods & (MOD_CONTROL_ | MOD_ALT_ | MOD_WIN_)) && !alone) return 0; /* Shift+A would take every capital A */
     out->normal[0] = '\0';
     for (int m = 0; m < 4; m++) {
         if (mods & MOD_FLAGS[m]) {
@@ -88,6 +95,52 @@ int hotkey_parse(const char *text, hotkey_t *out) {
     out->mods = mods;
     out->vk = vk;
     return 1;
+}
+
+/* -- proving the token -------------------------------------------------------------------- */
+
+void hex_lower(const unsigned char *bytes, size_t n, char *out) {
+    static const char DIGITS[] = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        out[2 * i] = DIGITS[bytes[i] >> 4];
+        out[2 * i + 1] = DIGITS[bytes[i] & 0xF];
+    }
+    out[2 * n] = '\0';
+}
+
+int hex_is_lower(const char *text, size_t digits) {
+    if (!text) return 0;
+    for (size_t i = 0; i < digits; i++)
+        if (!((text[i] >= '0' && text[i] <= '9') || (text[i] >= 'a' && text[i] <= 'f'))) return 0;
+    return text[digits] == '\0';
+}
+
+int auth_value(char *out, size_t cap, const char *nonce) {
+    if (!hex_is_lower(nonce, NONCE_HEX)) return 0;
+    int n = snprintf(out, cap, "%s %s", AUTH_SCHEME, nonce);
+    return n > 0 && (size_t)n < cap;
+}
+
+int proof_make(hmac_sha256_fn hmac, const unsigned char *key, size_t key_len, const char *role,
+               const char *bridge_nonce, const char *server_nonce, char out[PROOF_HEX + 1]) {
+    out[0] = '\0';
+    if (!hmac || !hex_is_lower(bridge_nonce, NONCE_HEX) || !hex_is_lower(server_nonce, NONCE_HEX) ||
+        (strcmp(role, "server") != 0 && strcmp(role, "bridge") != 0))
+        return 0;
+    char text[96]; /* "clida-voice-server " and two nonces with a space: 84 bytes */
+    int n = snprintf(text, sizeof text, "clida-voice-%s %s %s", role, bridge_nonce, server_nonce);
+    unsigned char mac[32];
+    if (n <= 0 || (size_t)n >= sizeof text || !hmac(key, key_len, (const unsigned char *)text, (size_t)n, mac)) return 0;
+    hex_lower(mac, sizeof mac, out);
+    memset(mac, 0, sizeof mac);
+    return 1;
+}
+
+int proof_equal(const char *a, const char *b) {
+    if (!hex_is_lower(a, PROOF_HEX) || !hex_is_lower(b, PROOF_HEX)) return 0;
+    unsigned diff = 0;
+    for (size_t i = 0; i < PROOF_HEX; i++) diff |= (unsigned)(a[i] ^ b[i]);
+    return diff == 0;
 }
 
 /* -- audio -------------------------------------------------------------------------------- */
@@ -107,10 +160,11 @@ size_t audio_pack(unsigned id, unsigned long seq, const void *pcm, size_t len, u
 
 /* -- what the server sends ----------------------------------------------------------------- */
 
+/* src into dst, cut (if it must be) between two characters: half of one would make the status that
+ * echoes it no UTF-8, which the server refuses. */
 static void copy(char *dst, size_t size, const char *src) {
     if (!src) src = "";
-    size_t n = strlen(src);
-    if (n >= size) n = size - 1;
+    size_t n = utf8_fit(src, size - 1);
     memcpy(dst, src, n);
     dst[n] = '\0';
 }
@@ -163,7 +217,7 @@ static void head(sbuf *b, const char *type) {
     sb_str(b, type);
 }
 
-void msg_hello(sbuf *b, const char *os) {
+void msg_hello(sbuf *b, const char *os, const char *proof) {
     head(b, "hello");
     sb_raw(b, ",\"protocol\":");
     sb_int(b, PROTO_VERSION);
@@ -173,7 +227,9 @@ void msg_hello(sbuf *b, const char *os) {
     sb_str(b, os);
     sb_raw(b, ",\"version\":");
     sb_str(b, BRIDGE_VERSION);
-    sb_raw(b, ",\"caps\":[\"hotkey\",\"mic\"]}");
+    sb_raw(b, ",\"caps\":[\"hotkey\",\"mic\"],\"proof\":");
+    sb_str(b, proof);
+    sb_raw(b, "}");
 }
 
 void msg_simple(sbuf *b, const char *type) {
@@ -227,12 +283,16 @@ void msg_device(sbuf *b, const char *device) {
     sb_raw(b, "}");
 }
 
-void msg_error(sbuf *b, const char *code, const char *message) {
+void msg_error(sbuf *b, const char *code, const char *message, unsigned id) {
     head(b, "error");
     sb_raw(b, ",\"code\":");
     sb_str(b, code);
     sb_raw(b, ",\"message\":");
     sb_str(b, message);
+    if (id) {
+        sb_raw(b, ",\"id\":");
+        sb_int(b, id);
+    }
     sb_raw(b, "}");
 }
 
@@ -261,7 +321,66 @@ static int unhex(const char *hex, unsigned char *out, size_t cap, size_t *len) {
     return 1;
 }
 
-int selftest_run(const char *fixtures, size_t len, sbuf *log) {
+/* Whether text is UTF-8 throughout. */
+static int all_utf8(const char *text, size_t len) {
+    for (size_t i = 0; i < len;) {
+        size_t k = utf8_char(text + i, len - i);
+        if (!k) return 0;
+        i += k;
+    }
+    return 1;
+}
+
+/* The examples of auth: how the bridge says its nonce, and both proofs (in full only with hmac). */
+static int selftest_auth(const jval *auth, sbuf *log, hmac_sha256_fn hmac) {
+    int failed = 0;
+    const char *token = json_str(json_get(auth, "token"));
+    const char *bridge_nonce = json_str(json_get(auth, "bridge_nonce"));
+    const char *server_nonce = json_str(json_get(auth, "server_nonce"));
+    const char *server_proof = json_str(json_get(auth, "server_proof"));
+    const char *bridge_proof = json_str(json_get(auth, "bridge_proof"));
+    const char *header = json_str(json_get(auth, "header"));
+    if (!token || !bridge_nonce || !server_nonce || !server_proof || !bridge_proof || !header)
+        return check(log, 0, "fixtures have auth", NULL);
+    char value[64];
+    failed += check(log, auth_value(value, sizeof value, bridge_nonce) && strcmp(value, header) == 0, "auth header", header);
+    const jval *bad = json_get(auth, "bad_headers");
+    for (size_t i = 0; bad && bad->type == J_ARR && i < bad->count; i++) {
+        const char *one = json_str(&bad->items[i]);
+        size_t scheme = strlen(AUTH_SCHEME " ");
+        /* The bridge never says one: its nonce has the one form only. */
+        int ok = one && strcmp(one, value) != 0 &&
+                 (strncmp(one, AUTH_SCHEME " ", scheme) != 0 || !hex_is_lower(one + scheme, NONCE_HEX));
+        failed += check(log, ok, "auth header not ours", one ? one : "(not a string)");
+    }
+    char made[PROOF_HEX + 1];
+    if (!hmac) {
+        sb_raw(log, "skip  the proofs in full (no HMAC here)\n");
+    } else {
+        const unsigned char *key = (const unsigned char *)token;
+        failed += check(log, proof_make(hmac, key, strlen(token), "server", bridge_nonce, server_nonce, made) &&
+                                 proof_equal(made, server_proof),
+                        "server proof", server_proof);
+        failed += check(log, proof_make(hmac, key, strlen(token), "bridge", bridge_nonce, server_nonce, made) &&
+                                 proof_equal(made, bridge_proof) && !proof_equal(made, server_proof),
+                        "bridge proof", bridge_proof);
+        failed += check(log, !proof_make(hmac, key, strlen(token), "bridge", "0011", server_nonce, made) &&
+                                 !proof_make(hmac, key, strlen(token), "bridge", bridge_nonce, "F0E1D2C3B4A5968778695A4B3C2D1E0F", made),
+                        "a malformed nonce is refused", NULL);
+    }
+    char other[PROOF_HEX + 1];
+    snprintf(other, sizeof other, "%s", server_proof);
+    other[PROOF_HEX - 1] = other[PROOF_HEX - 1] == '0' ? '1' : '0';
+    failed += check(log, proof_equal(server_proof, server_proof) && !proof_equal(server_proof, other) &&
+                             !proof_equal(server_proof, "") && !proof_equal(server_proof, NULL),
+                    "proofs compared", NULL);
+    unsigned char bytes[3] = { 0x00, 0xA5, 0xFF };
+    hex_lower(bytes, sizeof bytes, made);
+    failed += check(log, strcmp(made, "00a5ff") == 0, "hex in lower case", made);
+    return failed;
+}
+
+int selftest_run(const char *fixtures, size_t len, sbuf *log, hmac_sha256_fn hmac) {
     int failed = 0;
     jdoc *doc = json_parse(fixtures, len);
     const jval *root = json_root(doc);
@@ -328,16 +447,51 @@ int selftest_run(const char *fixtures, size_t len, sbuf *log) {
         failed += check(log, ok, "server message", type ? type : "(no type)");
         sb_free(&text);
     }
+    const jval *auth = json_get(root, "auth");
+    failed += auth ? selftest_auth(auth, log, hmac) : check(log, 0, "fixtures have auth", NULL);
     /* What the bridge writes, read back. */
     sbuf out;
     sb_init(&out);
-    msg_hello(&out, "windows 10.0.26300 \"x\"\n");
+    const char *proof = "b173a71b940350d0110b8e9f6a72dad68bce50d5f617c7e921b3ac6a96ea6464";
+    msg_hello(&out, "windows 10.0.26300 \"x\"\n", proof);
     jdoc *hello = json_parse(out.data, out.len);
-    long long version = 0;
-    failed += check(log, hello && json_int(json_get(json_root(hello), "protocol"), &version) && version == PROTO_VERSION &&
-                             strcmp(json_str(json_get(json_root(hello), "os")), "windows 10.0.26300 \"x\"\n") == 0,
-                    "hello is JSON and names version 1", NULL);
+    const jval *h = json_root(hello);
+    long long version = 0, oldest = 0;
+    failed += check(log, hello && json_int(json_get(h, "protocol"), &version) && version == PROTO_VERSION &&
+                             json_int(json_get(h, "min"), &oldest) && oldest == PROTO_MIN && version == 2 &&
+                             strcmp(json_str(json_get(h, "os")), "windows 10.0.26300 \"x\"\n") == 0 &&
+                             json_str(json_get(h, "proof")) && strcmp(json_str(json_get(h, "proof")), proof) == 0,
+                    "hello is JSON, names version 2 and has the proof", NULL);
     json_free(hello);
+    sb_free(&out);
+    msg_error(&out, "mic_error", "no audio from the device", 7);
+    jdoc *error = json_parse(out.data, out.len);
+    long long id = 0;
+    failed += check(log, error && json_int(json_get(json_root(error), "id"), &id) && id == 7, "error names its recording", NULL);
+    json_free(error);
+    sb_free(&out);
+    msg_error(&out, "mic_denied", "access denied", 0);
+    error = json_parse(out.data, out.len);
+    failed += check(log, error && !json_get(json_root(error), "id"), "error without a recording", NULL);
+    json_free(error);
+    sb_free(&out);
+    /* A name too long for the bridge is cut between two characters, and what it writes is UTF-8. */
+    sbuf text;
+    sb_init(&text);
+    sb_raw(&text, "{\"type\":\"config\",\"config\":{\"hotkey\":\"f9\",\"device\":\"");
+    for (int i = 0; i < 130; i++) sb_raw(&text, "\xc3\xa4");
+    sb_raw(&text, "\",\"max_seconds\":120}}");
+    server_msg cut;
+    int ok = !text.failed && server_msg_parse(text.data, text.len, &cut) && strlen(cut.device) == 254 &&
+             all_utf8(cut.device, strlen(cut.device));
+    sb_free(&text);
+    const char *broken[] = { "ok \xc3", "\xff\xfe x", "\xed\xa0\x80", "\xc0\xaf", "\xf4\x90\x80\x80", "\xe2\x82" };
+    msg_status(&out, "ok", "registered", broken, 6, ok ? cut.device : "");
+    ok = ok && !out.failed && all_utf8(out.data, out.len);
+    jdoc *echo = json_parse(out.data, out.len);
+    ok = ok && echo && strcmp(json_str(json_get(json_root(echo), "device")), cut.device) == 0;
+    json_free(echo);
+    failed += check(log, ok, "long names are cut between characters, and broken ones written as UTF-8", NULL);
     sb_free(&out);
     const char *devices[] = { "Mikrofon (Realtek(R) Audio)", "Ünïcødé \\ \"quoted\"" };
     msg_status(&out, "ok", "registered", devices, 2, "");

@@ -45,7 +45,13 @@ class WebSocket:
         return data
 
     def _frame(self):
+        """One frame. What a client may not send closes the connection: reserved bits, an unmasked
+        frame (RFC 6455 5.1), a control frame that is long or fragmented."""
         b1, b2 = self._read(2)
+        if b1 & 0x70 or not b2 & 0x80:
+            raise Closed()
+        if b1 & 0x08 and (not b1 & 0x80 or b2 & 0x7F > 125):
+            raise Closed()
         length = b2 & 0x7F
         if length == 126:
             (length,) = struct.unpack("!H", self._read(2))
@@ -53,10 +59,8 @@ class WebSocket:
             (length,) = struct.unpack("!Q", self._read(8))
         if length > MAX_MESSAGE:
             raise Closed()
-        mask = self._read(4) if b2 & 0x80 else None
-        payload = self._read(length)
-        if mask:
-            payload = _unmask(payload, mask)
+        mask = self._read(4)
+        payload = _unmask(self._read(length), mask)
         return bool(b1 & 0x80), b1 & 0x0F, payload
 
     def recv(self):
@@ -66,6 +70,7 @@ class WebSocket:
             fin, opcode, payload = self._frame()
             if opcode == OP_CLOSE:
                 self._send_quietly(OP_CLOSE, payload[:2])
+                self.closed = True  # answered: no second close frame
                 raise Closed()
             if opcode == OP_PING:
                 self._send(OP_PONG, payload)

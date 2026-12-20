@@ -115,7 +115,7 @@ void tray_tell(const wchar_t *text) {
 }
 
 int tray_menu(HWND window, const wchar_t *quit, const wchar_t *microphone, const wchar_t *standard,
-              char names[][128], int count, int current) {
+              const char *const *names, int count, int current) {
     HMENU menu = CreatePopupMenu();
     HMENU mics = CreatePopupMenu();
     AppendMenuW(mics, MF_STRING | (current < 0 ? MF_CHECKED : 0), ID_MIC, standard);
@@ -140,14 +140,32 @@ int tray_menu(HWND window, const wchar_t *quit, const wchar_t *microphone, const
     return chosen;
 }
 
+/* Whether window belongs to Edge or Chrome: an Electron app or anything else titled "CLIDA" is not CLIDA's. */
+static int browser(HWND window) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    HANDLE process = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+    if (!process) return 0;
+    wchar_t image[MAX_PATH];
+    DWORD size = MAX_PATH;
+    int ok = 0;
+    if (QueryFullProcessImageNameW(process, 0, image, &size)) {
+        const wchar_t *name = wcsrchr(image, L'\\');
+        name = name ? name + 1 : image;
+        ok = _wcsicmp(name, L"msedge.exe") == 0 || _wcsicmp(name, L"chrome.exe") == 0;
+    }
+    CloseHandle(process);
+    return ok;
+}
+
 static BOOL CALLBACK find(HWND window, LPARAM found) {
     if (!IsWindowVisible(window)) return TRUE;
     wchar_t title[256], kind[64];
-    GetWindowTextW(window, title, 256);
+    GetWindowTextW(window, title, 256); /* no message to the window: a hung one does not hold us */
     GetClassNameW(window, kind, 64);
     size_t n = wcslen(title);
     int named = wcscmp(title, L"CLIDA") == 0 || (n > 7 && wcscmp(title + n - 7, L") CLIDA") == 0);
-    if (named && wcsncmp(kind, L"Chrome_WidgetWin", 16) == 0) {
+    if (named && wcsncmp(kind, L"Chrome_WidgetWin", 16) == 0 && browser(window)) {
         *(HWND *)found = window;
         return FALSE;
     }
@@ -158,6 +176,14 @@ int tray_focus_clida(void) {
     HWND window = NULL;
     EnumWindows(find, (LPARAM)&window);
     if (!window) return 0;
-    if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
-    return SetForegroundWindow(window) ? 1 : 0;
+    if (IsIconic(window)) ShowWindowAsync(window, SW_RESTORE); /* ShowWindow would wait for a hung window */
+    if (SetForegroundWindow(window)) return 1;
+    /* Windows keeps the front for the program the user works in: then at least the taskbar shows it. */
+    FLASHWINFO flash;
+    memset(&flash, 0, sizeof flash);
+    flash.cbSize = sizeof flash;
+    flash.hwnd = window;
+    flash.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+    FlashWindowEx(&flash);
+    return 0;
 }

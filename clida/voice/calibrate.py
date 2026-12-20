@@ -36,8 +36,10 @@ SENTENCES = (
 PAUSE_HINT = 6  # the sentence read with a pause for thought (after "und dann"), by index
 
 SILENCE_CHOICES = (0.8, 1.2, 2.0, 3.0)  # as settings.SCHEMA["voiceSilence"]
+VOCABULARY_MAX = 500  # characters of the setting voiceVocabulary (settings.SCHEMA)
+MODEL_WORDS_MIN = 40  # words read, at least, before one model is proposed over another
 PAUSE_ROOM = 0.4  # seconds above the longest pause inside a sentence
-QUIET_MARGIN = 10.0  # dB above the noise that still count as a pause
+QUIET_MARGIN = 12.0  # dB above the noise that still count as a pause (as core.Endpointer.MARGIN)
 STOPWORDS = set("""der die das den dem des ein eine einen einem einer und oder aber auf für mit von zu im in an am
 ist sind bitte dir mir du ich wir ihr sie es er dann wenn bist auch nicht noch schon nur the a an and or to of in on
 for me my you your which ones please tell run""".split())
@@ -164,11 +166,22 @@ class Calibration:
         self.takes = {}  # index -> {"pcm", "levels", "seconds"}
         self.expected = 0  # the sentence the next recording is for
         self.report = None
+        # The core's: its number, the window it belongs to, when it was used last, and whether it
+        # ended (a measurement under way stops then).
+        self.id, self.owner, self.used, self.stopped = None, None, 0.0, False
 
-    def take(self, pcm: bytes, levels: list) -> int:
-        """Keep a recording for the sentence expected; returns its index."""
-        index = self.expected
-        self.takes[index] = {"pcm": pcm, "levels": list(levels), "seconds": round(len(pcm) / P.BYTES_PER_SECOND, 1)}
+    def take(self, pcm: bytes, levels: list, index: int = None) -> int:
+        """Keep a recording for a sentence (the one expected when it began: index); returns the index.
+        Only the speech and a little around it is kept and measured, as a dictation is transcribed."""
+        if index is None or not 0 <= index < len(self.sentences):
+            index = self.expected
+        from .core import speech_span  # here: the core needs this module
+        start, end = speech_span(levels)
+        if end - start < P.BYTES_PER_SECOND // 4:
+            start, end = 0, len(pcm)
+        # levels stay whole: the quiet before and after tells the room's noise (microphone()).
+        self.takes[index] = {"pcm": pcm[start:end], "levels": list(levels),
+                             "seconds": round((end - start) / P.BYTES_PER_SECOND, 1)}
         return index
 
     def done(self) -> list:
@@ -176,9 +189,11 @@ class Calibration:
 
     # -- the analysis ---------------------------------------------------------------------
 
-    def analyze(self, engine_for, models: list, values: dict, progress=lambda step, done, total: None) -> dict:
+    def analyze(self, engine_for, models: list, values: dict, progress=lambda step, done, total: None,
+                stopped=lambda: False):
         """Measure what the recordings say. engine_for(model) gives an engine (transcribe, stop).
-        models: those to compare; values: the settings now. Returns the report."""
+        models: those to compare; values: the settings now. Returns the report, or None when
+        stopped() said so between two recordings (the calibration was cancelled)."""
         indexes = self.done()
         if not indexes:
             raise ValueError("no recordings")
@@ -187,7 +202,10 @@ class Calibration:
         prompt = vocabulary.prompt(values.get("voiceVocabulary"), values.get("voiceDevWords", "on") == "on")
         runs = {}
         for model in order:
-            runs[model] = self._run(engine_for, model, indexes, prompt, lambda d, m=model: progress(f"model:{m}", d, len(indexes)))
+            runs[model] = self._run(engine_for, model, indexes, prompt, lambda d, m=model: progress(f"model:{m}", d, len(indexes)),
+                                    stopped)
+            if runs[model] is None:
+                return None
         base = runs[current]
 
         # Words whisper missed with the model in use: told to it, do they come out right?
@@ -207,7 +225,9 @@ class Calibration:
             extra = ", ".join(vocabulary.words(values.get("voiceVocabulary")) + candidates)
             retry = self._run(engine_for, current, indexes,
                               vocabulary.prompt(extra, values.get("voiceDevWords", "on") == "on"),
-                              lambda d: progress("vocabulary", d, len(indexes)))
+                              lambda d: progress("vocabulary", d, len(indexes)), stopped)
+            if retry is None:
+                return None
             for word in candidates:
                 parts = tokens(word)
                 for i in indexes:
@@ -230,7 +250,8 @@ class Calibration:
                            "errors": errors(self.sentences[i]["text"], base["heard"][i])[0]} for i in indexes],
             "models": models_report,
             "microphone": {**mic, "advice": microphone_advice(mic)},
-            "pause": {"longest": longest, "current": values.get("voiceSilence") or "1.2", "proposed": silence_for(longest)},
+            "pause": {"longest": longest, "current": values.get("voiceSilence") or "1.2", "proposed": silence_for(longest),
+                      "beyond": longest + PAUSE_ROOM > SILENCE_CHOICES[-1]},  # even the longest setting ends such a pause
             "vocabulary": {"tried": candidates, "helped": helped, "errors_before": base["rate"],
                            "errors_after": round(_rate(after, indexes, self.sentences), 3) if candidates else base["rate"]},
             "language": {"wrong": wrong_language, "current": values.get("voiceLanguage") or "auto"},
@@ -239,11 +260,14 @@ class Calibration:
         self.report["proposals"] = proposals(self.report, values)
         return self.report
 
-    def _run(self, engine_for, model: str, indexes: list, prompt: str, step) -> dict:
+    def _run(self, engine_for, model: str, indexes: list, prompt: str, step, stopped=lambda: False):
+        """One model over all recordings; None if stopped() before one of them."""
         engine = engine_for(model)
         heard, language, seconds, audio = {}, {}, 0.0, 0.0
         try:
             for n, i in enumerate(indexes):
+                if stopped():
+                    return None
                 take = self.takes[i]
                 began = time.monotonic()
                 result = engine.transcribe(take["pcm"], "auto", prompt)
@@ -277,12 +301,20 @@ def proposals(report: dict, values: dict) -> list:
         out.append({"key": "voiceSilence", "value": pause["proposed"], "ticked": True, "why": "pause"})
     helped = report["vocabulary"]["helped"]
     if helped:
-        words = vocabulary.words(values.get("voiceVocabulary")) + helped
-        out.append({"key": "voiceVocabulary", "value": ", ".join(words), "add": helped, "ticked": True, "why": "vocabulary"})
+        words = vocabulary.words(values.get("voiceVocabulary"))
+        added = []
+        for word in helped:  # as many as the setting holds
+            if len(", ".join(words + added + [word])) <= VOCABULARY_MAX:
+                added.append(word)
+        if added:
+            out.append({"key": "voiceVocabulary", "value": ", ".join(words + added), "add": added, "ticked": True,
+                        "why": "vocabulary"})
     current = values.get("voiceModel") or "small"
     models = {m["model"]: m for m in report["models"]}
     best = min(report["models"], key=lambda m: (m["errors"], m["per6s"]))
-    if best["model"] != current and models[current]["errors"] - best["errors"] >= 0.05:
+    read = sum(len(tokens(s["text"])) for s in report["sentences"])
+    # A few sentences say little: with 30 words, two make 6.7 points. Proposed only on enough words.
+    if best["model"] != current and models[current]["errors"] - best["errors"] >= 0.05 and read >= MODEL_WORDS_MIN:
         # Clearly more exact: proposed, but ticked only when not much slower.
         out.append({"key": "voiceModel", "value": best["model"], "ticked": best["per6s"] <= 4.5, "why": "model"})
     # German told as English: fixed German helps (not ticked: English dictation would suffer). English

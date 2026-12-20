@@ -1,4 +1,4 @@
-"""The messages between the server and a host bridge, version 1 (described for people in
+"""The messages between the server and a host bridge, version 2 (described for people in
 bridge/PROTOCOL.md; bridge/fixtures/messages.json holds examples both sides test against).
 
 Control messages are JSON objects in text frames, {"type": ..., ...}. Audio goes in binary frames:
@@ -13,8 +13,8 @@ import json
 import re
 import struct
 
-PROTOCOL = 1  # the newest version this server speaks
-MIN_PROTOCOL = 1  # the oldest
+PROTOCOL = 2  # the newest version this server speaks (2: both sides prove they know the token)
+MIN_PROTOCOL = 2  # the oldest: a bridge of version 1 sent its token to whoever listened
 
 RATE = 16000  # samples per second
 SAMPLE_BYTES = 2  # s16le, mono
@@ -33,19 +33,19 @@ CLOSE_UNSUPPORTED = 4001  # no protocol version in common; the reason names the 
 CLOSE_REPLACED = 4002  # another bridge connected
 CLOSE_PROTOCOL = 4003  # a message broke the protocol
 CLOSE_TIMEOUT = 4004  # nothing heard for too long
-CLOSE_UNAUTHORIZED = 4005  # not used on the socket: the upgrade is refused with 403 instead
+CLOSE_UNAUTHORIZED = 4005  # the hello's proof is wrong: the bridge has another server's token (end)
 
 # What a bridge may send: type -> {field: (kind, required)}. kind is int, str, list (of str), bool,
 # or a tuple of the allowed strings.
 FROM_BRIDGE = {
     "hello": {"protocol": (int, True), "min": (int, True), "os": (str, True), "version": (str, True),
-              "caps": (list, False)},
+              "caps": (list, False), "proof": (str, False)},
     "hotkey": {"state": (("down", "up"), True)},
     "rec.started": {"id": (int, True)},
     "rec.ended": {"id": (int, True), "frames": (int, True), "reason": (str, False)},
     "status": {"mic": (("ok", "denied", "missing", "error"), False), "hotkey": (("registered", "taken", "invalid"), False),
                "devices": (list, False), "device": (str, False)},
-    "error": {"code": (str, True), "message": (str, False)},
+    "error": {"code": (str, True), "message": (str, False), "id": (int, False)},  # id: the recording it ended
     "device": {"device": (str, True)},  # the microphone chosen in the bridge's menu ("": the default)
     "ping": {},
     "pong": {},
@@ -55,10 +55,11 @@ FROM_BRIDGE = {
 FROM_WINDOW = {
     "button": {"state": (("down", "up"), True)},
     "cancel": {},
+    "active": {},  # the window has the focus: a dictation from the hotkey goes to it
     "ping": {},
     # The calibration (calibrate.py): begin it with the user's own sentences, say which sentence the
     # next recording is for, measure, drop it, fetch a model to compare.
-    "calib.start": {"own": (list, False)},
+    "calib.start": {"own": (list, False)},  # the core answers calib.state with the calibration's id
     "calib.expect": {"index": (int, True)},
     "calib.analyze": {"models": (list, False)},
     "calib.cancel": {},
@@ -160,13 +161,14 @@ def message(kind: str, **fields) -> dict:
 # -- the hotkey, as the settings hold it and a bridge gets it -------------------------------------
 # Written like CLIDA's other shortcuts: modifiers, then one key, joined by "+" ("ctrl+alt+space").
 # A bridge registers it with the system (Windows: RegisterHotKey), so only keys every platform can
-# register: letters, digits, F-keys, space and a few named ones. A key that types something needs a
-# modifier, or it could not be typed any more.
+# register: letters, digits, F-keys, space and a few named ones. A key that types something needs Ctrl,
+# Alt or Win, or it could not be typed any more (Shift+A would take every capital A). Pause cannot be
+# held (Windows reports it pressed and let go at once), so it is no hotkey.
 
 HOTKEY_MODIFIERS = ("ctrl", "alt", "shift", "win")  # in this order; win is Cmd on a Mac
 HOTKEY_NAMED = ("space", "insert", "delete", "home", "end", "pageup", "pagedown", "up", "down", "left", "right",
-                "pause", "scrolllock")
-HOTKEY_ALONE = {*(f"f{n}" for n in range(1, 25)), "pause", "scrolllock", "insert"}  # need no modifier
+                "scrolllock")
+HOTKEY_ALONE = {*(f"f{n}" for n in range(1, 25)), "scrolllock", "insert"}  # need no modifier, or Shift only
 HOTKEY_DEFAULT = "ctrl+alt+space"
 _KEY = re.compile(r"[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4])")
 
@@ -181,8 +183,8 @@ def parse_hotkey(text) -> str:
         raise ValueError(f"unknown key {key!r}")
     if len(set(mods)) != len(mods) or any(mod not in HOTKEY_MODIFIERS for mod in mods):
         raise ValueError("unknown or repeated modifier")
-    if not mods and key not in HOTKEY_ALONE:
-        raise ValueError(f"{key} needs a modifier")
+    if not set(mods) - {"shift"} and key not in HOTKEY_ALONE:
+        raise ValueError(f"{key} needs ctrl, alt or win")
     return "+".join([mod for mod in HOTKEY_MODIFIERS if mod in mods] + [key])
 
 

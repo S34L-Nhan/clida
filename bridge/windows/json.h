@@ -35,6 +35,12 @@ const char *json_str(const jval *v);
 /* 1 and *out when v is a number with an integer value in range, else 0. */
 int json_int(const jval *v, long long *out);
 
+/* The length of the UTF-8 character at p (avail bytes there), 1 to 4; 0 when the bytes there are
+ * none (a stray continuation, an overlong form, a surrogate, a cut sequence). */
+size_t utf8_char(const char *p, size_t avail);
+/* How many bytes of text (NUL-terminated) fit in max without cutting a character in two. */
+size_t utf8_fit(const char *text, size_t max);
+
 /* A growing buffer to write JSON into. failed is set when memory ran out: the text is then invalid. */
 typedef struct {
     char *data;
@@ -46,7 +52,7 @@ void sb_init(sbuf *b);
 void sb_free(sbuf *b);
 void sb_raw(sbuf *b, const char *text);
 void sb_mem(sbuf *b, const char *text, size_t len);
-void sb_str(sbuf *b, const char *utf8); /* quoted and escaped */
+void sb_str(sbuf *b, const char *utf8); /* quoted and escaped; a byte that is not UTF-8 becomes U+FFFD */
 void sb_int(sbuf *b, long long n);
 
 #endif

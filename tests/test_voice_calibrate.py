@@ -221,7 +221,7 @@ class Mode(Base):
     def test_cancel_and_back_to_dictating(self):
         self.core.calib_start([])
         self.core.calib_cancel()
-        self.assertEqual(self.of("calib.state")[-1], {"type": "calib.state", "active": False})
+        self.assertEqual(self.of("calib.state")[-1], {"type": "calib.state", "active": False, "calib": 1})
         self.record(1.0)
         self.assertEqual(len(self.of("result")), 1)
 
@@ -231,7 +231,8 @@ class Mode(Base):
         self.core.hotkey("down")
         uid = self.link.sent[-1]["id"]
         for seq, chunk in enumerate([SPEECH] * 5 + [QUIET] * 20):
-            self.core.audio(uid, seq, chunk)
+            self.clock.now += 0.1
+            self.core.audio(self.link, uid, seq, chunk)
         self.assertEqual(self.phase(), "recording", "a 2 s pause does not end it: the pauses are measured")
 
     def test_analyze(self):
@@ -257,6 +258,105 @@ class Mode(Base):
         self.assertEqual([e["got"] for e in self.of("calib.download")], [1, 2])
         self.core.calib_download("../../etc")
         self.assertEqual(self.downloads, ["medium"], "only the models there are")
+
+    # -- who it belongs to, and where a recording goes (the review's V-01, V-02, V-16, V-17) ------
+
+    def window(self):
+        events = []
+        return self.core.subscribe(events.append), events
+
+    def test_it_ends_with_its_window(self):
+        window, events = self.window()
+        self.core.calib_start([], window)
+        self.assertEqual(self.core.snapshot()["calibrating"], 1)
+        self.core.unsubscribe(window)  # reloaded, closed, crashed: no close event of the dialog comes
+        self.assertIsNone(self.core.snapshot()["calibrating"])
+        self.record(1.0)
+        self.assertEqual(len(self.of("result")), 1, "dictating works again")
+
+    def test_its_events_go_to_its_window_only(self):
+        window, events = self.window()
+        other, others = self.window()
+        self.core.calib_start([], window)
+        self.assertEqual([e["calib"] for e in events if e["type"] == "calib.state"], [1])
+        self.assertEqual([e for e in others if e["type"].startswith("calib.")], [])
+        self.core.calib_cancel(other)  # another window cannot end it
+        self.assertEqual(self.core.snapshot()["calibrating"], 1)
+        self.core.calib_cancel(window)
+        self.assertIsNone(self.core.snapshot()["calibrating"])
+
+    def test_cancelled_while_recording_is_no_dictation(self):
+        self.values["voiceSend"] = "direct"
+        self.core.calib_start([])
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        self.core.audio(self.link, uid, 0, tone(0.5))
+        self.core.calib_cancel()
+        self.assertEqual(self.link.sent[-1], {"type": "rec.cancel", "id": uid}, "the recording for it ends")
+        self.core.rec_ended(self.link, uid, 1)
+        self.assertEqual(self.of("result"), [], "its sentence never goes to the chat")
+        self.assertEqual(self.phase(), "idle")
+
+    def test_a_dictation_under_way_is_not_taken(self):
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        self.core.calib_start([])
+        self.core.audio(self.link, uid, 0, tone(1.0))
+        self.core.hotkey("up")
+        self.core.rec_ended(self.link, uid, 1)
+        self.assertEqual(len(self.of("result")), 1, "begun before the calibration: a dictation")
+        self.assertEqual(self.core._calibration.done(), [])
+
+    def test_a_take_is_for_the_sentence_shown_when_it_began(self):
+        self.core.calib_start([])
+        self.core.calib_expect(2)
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        self.core.audio(self.link, uid, 0, tone(1.0))
+        self.core.calib_expect(3)  # "Next" clicked during the pause that ends it
+        self.core.hotkey("up")
+        self.core.rec_ended(self.link, uid, 1)
+        self.assertEqual(self.of("calib.take")[-1]["index"], 2)
+        self.assertEqual(self.core._calibration.done(), [2])
+
+    def test_cancel_stops_the_measuring(self):
+        self.core.calib_start([])
+        cal = self.core._calibration
+        for i in range(3):
+            cal.take(bytes([i]) * 6400, [(3200, -70.0), (3200, -25.0)], i)
+        later = []
+        self.core._spawn = later.append  # the measuring runs when the test says
+        self.core.calib_analyze(["turbo"])
+        self.core.calib_cancel()
+        later[0]()
+        self.assertEqual(self.of("calib.report"), [], "no report for a calibration that ended")
+        self.assertLessEqual(len(self.made), 1, "it stopped at the next recording")
+
+    def test_busy_and_each_model_once(self):
+        self.core.calib_start([])
+        for i in range(3):
+            self.core._calibration.take(bytes([i]) * 6400, [(3200, -70.0), (3200, -25.0)], i)
+        self.core._calibrating.acquire()
+        self.core.calib_analyze(["turbo"])
+        self.assertEqual(self.of("calib.error")[-1]["code"], "busy", "said, not silently ignored")
+        self.core._calibrating.release()
+        self.core.calib_analyze(["turbo"] * 30)
+        self.assertEqual(self.made, ["small", "turbo"])
+
+    def test_left_alone_it_ends(self):
+        self.core.calib_start([])
+        self.clock.now += C.CALIBRATION_IDLE + 1
+        self.core.tick()
+        self.assertIsNone(self.core.snapshot()["calibrating"])
+
+    def test_voice_switched_off_ends_it(self):
+        self.core.calib_start([])
+        self.values["voice"] = "off"
+        self.core.settings_changed()
+        self.assertIsNone(self.core._calibration)
+        self.core.calib_analyze(["small"])
+        self.core.calib_download("medium")
+        self.assertEqual(self.downloads, [])
 
 
 if __name__ == "__main__":
