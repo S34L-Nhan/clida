@@ -99,6 +99,7 @@ def build_worker():
     shutil.copy2(built, tmp)
     os.chmod(tmp, 0o755)
     os.replace(tmp, engine.BIN)
+    engine.stamp(engine.BIN).write_text(engine.worker_digest())
     say(f"  worker: {engine.BIN}")
 
 
@@ -187,11 +188,13 @@ def status() -> int:
     rows = [
         ("feature", "on" if effective(values, "voice") else "off"),
         ("whisper.cpp", WHISPER_TAG if commit == WHISPER_COMMIT else (commit or "not fetched")),
-        ("worker", str(engine.BIN) if os.access(engine.BIN, os.X_OK) else "not built"),
+        ("worker", (str(engine.BIN) + (" (out of date: clida voice install)" if check.stale() else ""))
+         if os.access(engine.BIN, os.X_OK) else "not built"),
         ("model", f"{check.model_name()} " + ("there" if (engine.MODELS_DIR / engine.MODELS[check.model_name()][0]).is_file() else "missing")),
         ("VAD model", "there" if (engine.MODELS_DIR / engine.VAD[0]).is_file() else "missing"),
         ("language", "base there" if (engine.MODELS_DIR / engine.DETECT[0]).is_file() else "base missing (slower)"),
-        ("host bridge", ("built" if launch.built() else "not built") if launch.supported() else "none for this platform yet"),
+        ("host bridge", (("built" + (" (out of date: built again when it starts)" if launch.stale() else ""))
+                         if launch.built() else "not built") if launch.supported() else "none for this platform yet"),
     ]
     for key, value in rows:
         say(f"{key:12} {value}")

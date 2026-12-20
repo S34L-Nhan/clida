@@ -29,6 +29,7 @@ from .voice import install as voice_install
 from .voice import launch as voice_launch
 from .voice.cleanup import Cleaner
 from .voice.core import VoiceCore
+from .voice import engine as voice_engine_module
 from .voice.engine import Engine
 from .worktrees import WorktreeError, Worktrees
 
@@ -53,6 +54,7 @@ SUMMARY_MODEL = "sonnet"
 # and the MCP servers of the user's settings would still come; an allowed one could then be called
 # from what the material sent says (prompts, answers, titles).
 NO_TOOLS = ("--tools", "", "--strict-mcp-config", "--disallowedTools", "mcp__*")
+SUBMIT_SETTLE = 3.0  # seconds after a prompt went into a CLI in which it does not count as ready
 SORT_MODEL = "sonnet"  # what decides the folder of a chat no rule places (sorting.py)
 SORT_TIMEOUT = 180  # seconds the CLI may take to sort one batch of chats
 SORT_EVERY = 20  # seconds between looks for new chats to sort, while automatic sorting is on
@@ -162,9 +164,11 @@ class Desk:
         self.keybindings = Keybindings()
         # Voice input (clida/voice): the core, its whisper.cpp worker, and the host bridge it starts.
         self.voice_engine = Engine(self.settings.snapshot)
-        self.voice = VoiceCore(self.settings.snapshot, self.voice_engine, Cleaner(claude, NO_TOOLS),
+        self.voice_cleaner = Cleaner(claude, NO_TOOLS)
+        self.voice = VoiceCore(self.settings.snapshot, self.voice_engine, self.voice_cleaner,
                                store=self._store_voice_setting,
-                               engine_for=lambda model: Engine(lambda: {"voiceModel": model}, idle=None),
+                               engine_for=lambda model: Engine(lambda: {"voiceModel": model}, idle=None,
+                                                               log=voice_engine_module.CALIBRATION_LOG),
                                download=voice_install.fetch_model)
         self.voice_bridge = voice_launch.Launcher(self.settings.snapshot, self.voice.bridge_connected)
         self._status_seq = itertools.count(1)
@@ -1182,17 +1186,20 @@ class Desk:
         term = self.terminals.get(terminal_id)
         if term is None or not term.alive:
             raise HttpError(404, tr("Diese Session läuft nicht.", "This session is not running."))
-        text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(text or "")).strip()
+        # Control characters out, C1 too (U+0080-U+009F: U+009B is CSI to a terminal), and lone
+        # surrogates, which no encoding takes.
+        text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]", "", str(text or "")).strip()
         if not text:
             raise HttpError(400, tr("Nichts zu senden", "Nothing to send"))
         if len(text) > (PROMPT_MAX if submit else TYPED_MAX):
             raise HttpError(413, tr("Text ist zu lang", "The text is too long"))
-        if not self._cli_idle(term):
-            raise HttpError(409, tr("Die CLI ist gerade nicht bereit (sie arbeitet oder wartet auf eine Antwort). "
-                                    "Die Kommentare bleiben erhalten.",
-                                    "The CLI is not ready right now (it is working or waiting for an answer). "
-                                    "The comments are kept."))
         with term.input_lock:  # no key from the window in between (see Terminal.input_lock)
+            # Asked under the lock: two sends at once must not both find the CLI ready.
+            if not self._cli_idle(term):
+                raise HttpError(409, tr("Die CLI ist gerade nicht bereit (sie arbeitet oder wartet auf eine Antwort). "
+                                        "Die Kommentare bleiben erhalten.",
+                                        "The CLI is not ready right now (it is working or waiting for an answer). "
+                                        "The comments are kept."))
             if submit:
                 self._check_no_draft(term)
             else:
@@ -1205,9 +1212,10 @@ class Desk:
                     term.write("".join(keys[at:at + 48]).encode("utf-8", "replace"))
                     time.sleep(0.01)
                 return {"ok": True}
-            term.write(b"\x1b[200~" + text.encode() + b"\x1b[201~")
+            term.write(b"\x1b[200~" + text.encode("utf-8", "replace") + b"\x1b[201~")
             time.sleep(0.2)  # the CLI takes the paste in first; an Enter in the same read could be part of it
             term.write(b"\r")
+            term.submitted = time.monotonic()
         return {"ok": True}
 
     @staticmethod
@@ -1233,6 +1241,8 @@ class Desk:
         """Whether the CLI says it is idle, checked now: only then may text go into it, as typed into a
         permission prompt, the Enter (or the text's own letters) would answer it. Without its own
         report, "idle" is just quiet output, as a prompt is."""
+        if term and getattr(term, "submitted", 0) > time.monotonic() - SUBMIT_SETTLE:
+            return False  # a prompt went in just now: the CLI's report may not say "busy" yet
         entry = registry.running().get(term.pid) if term else None
         return entry is not None and registry.cli_status(entry) == "idle"
 

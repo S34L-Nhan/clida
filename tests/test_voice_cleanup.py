@@ -180,5 +180,52 @@ class ThroughAProcess(unittest.TestCase):
         self.assertEqual(cleanup.Cleaner(fake, ()).claude("öffne äh die Datei", "de"), "Öffne die datei.")
 
 
+
+class Review(unittest.TestCase):
+    """What the review of 2026-12-20 found: speech taken for noise, rules that changed the meaning,
+    Claude's answers that passed the check."""
+
+    def test_speech_about_subtitles_is_speech(self):
+        for text in ("Die Untertitel sollen im Standardformat sein", "Füge Untertitel in der Funktion parse hinzu",
+                     "Danke, bis zum nächsten Mal", "Sort the subtitles by start time", "Untertitel im Browser anzeigen",
+                     "Untertitel im Auftrag des ZDF sollen raus aus dem Video"):
+            self.assertFalse(cleanup.hallucination(text), text)
+
+    def test_credits_are_noise(self):
+        for text in ("Untertitel im Auftrag des ZDF, 2021", "Untertitel der Amara.org-Community", "Vielen Dank fürs Zuschauen!",
+                     "Untertitelung des ZDF für funk, 2017", "Thanks for watching!", "Bis zum nächsten Mal.", "[Musik]", "you"):
+            self.assertTrue(cleanup.hallucination(text), text)
+
+    def test_a_credit_after_speech_goes(self):
+        self.assertEqual(cleanup.rules("Öffne die Datei. Untertitel im Auftrag des ZDF, 2020.", "de"), "Öffne die Datei.")
+        self.assertEqual(cleanup.rules("Danke für die Hilfe. Bis zum nächsten Mal.", "de"), "Danke für die Hilfe. Bis zum nächsten Mal.",
+                         "a farewell may be meant: only credits go")
+
+    def test_rules_keep_the_meaning(self):
+        for text in ("Können Sie sie bitte löschen?", "Setze den Port auf 8 0 8 0.", "Die Nummer ist 1 2 1 2.",
+                     "Hast du ihr ihr Passwort gegeben?", "Give her her keys.", "Schreib array[index] neu.",
+                     "Glob *.py and *.js."):
+            self.assertEqual(cleanup.rules(text, "de"), text)
+        self.assertEqual(cleanup.rules("[Musik] Öffne die Datei. *lacht*", "de"), "Öffne die Datei.", "tags standing alone go")
+
+    def test_claude_may_not_change_the_meaning(self):
+        refused = [
+            ("Lösche nicht die Datei main.py.", "Lösche die Datei main.py."),
+            ("Don't push to main.", "Push to main."),
+            ("Lösche keine Datei.", "Lösche eine Datei."),
+            ("Wie spät ist es?", "Es ist spät."),
+            ("Was ist zwei plus zwei?", "Zwei plus zwei ist vier."),
+            ("Schreibe eine Funktion, die zwei Zahlen addiert.", "def add(a, b): return a + b"),
+            ("lösche den Branch", "Delete the branch."),
+            ("", "Kein Text."),
+        ]
+        for before, after in refused:
+            self.assertTrue(cleanup.plausible(before, after), (before, after))
+
+    def test_a_correction_may_take_a_negation_along(self):
+        self.assertEqual(cleanup.plausible("lösch nicht die datei, nein warte, lösch sie doch", "Lösch die Datei doch."), "")
+        self.assertEqual(cleanup.plausible("kannst du die tests laufen lassen", "Kannst du die Tests laufen lassen?"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

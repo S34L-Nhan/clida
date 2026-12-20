@@ -8,13 +8,18 @@ understanding.
 Claude gets the text after the rules (claude -p, Haiku, no tools) and is told to fix grammar and
 punctuation and take out fillers, repeats and false starts, and nothing else. Dictation is mostly
 an instruction for the chat ("schreib eine Funktion …"), which Claude might carry out instead of
-cleaning it; so its answer is checked (length, new words, code) and dropped when it looks like
-more than a cleanup. The text after the rules stands then.
+cleaning it; so its answer is checked (length, new words, code, a negation or a question gone) and
+dropped when it looks like more than a cleanup. The text after the rules stands then.
+
+What whisper makes up from noise (subtitle credits) is told apart by covering all of a text, not
+by appearing in it: "Die Untertitel sollen ins Standardformat" is speech.
 """
 
 import difflib
+import json
 import re
 import subprocess
+import threading
 
 from ..journal import parse_result
 from ..settings import tr
@@ -24,28 +29,43 @@ from .core import CleanupError
 
 CLAUDE_MODEL = "haiku"
 CLAUDE_TIMEOUT = 30  # seconds
+# The call stands apart from the user's own Claude Code: no hooks, no CLAUDE.md, no auto-memory
+# (each would run on, or be read with, every dictation). Login and the user's other settings stay.
+ISOLATED = ("--settings", json.dumps({"disableAllHooks": True}))
+ISOLATED_ENV = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
 # Hesitation sounds: never a word. "um" is one in English only (German: "um zehn", "um zu").
 FILLERS = {"äh", "ähm", "äähm", "öh", "öhm", "ehm", "ähem", "hm", "hmm", "hmmm", "mhm", "uh", "uhm", "umm", "erm"}
 FILLERS_EN = {"um"}
-# Said twice for a reason: German articles and pronouns ("die Datei, die die Werte hat"), English
-# "that that", "had had", "is is"; intensifiers said twice on purpose.
-DOUBLE_OK = {"der", "die", "das", "den", "dem", "des", "that", "had", "is", "sehr", "very", "so", "ganz"}
-# What whisper writes for no speech: tags, not words.
-NOISE_TAG = re.compile(r"\[[^\]]{1,40}\]|\((?:musik|music|applaus|applause|lachen|laughter|husten|cough)[^)]{0,20}\)"
-                       r"|\*[^*]{1,30}\*|♪+", re.IGNORECASE)
-# What whisper makes up from silence or noise, learned from subtitles (it was trained on them).
-HALLUCINATIONS = [re.compile(p, re.IGNORECASE) for p in (
-    r"untertitel.*(zdf|amara|ard|swr|wdr|br|funk)",
-    r"untertitelung",
-    r"(vielen )?dank (fürs|für's|für das) zuschauen",
-    r"bis zum nächsten mal\W*$",
-    r"amara\.org",
-    r"thank(s| you) for watching",
-    r"subtitles? by",
-    r"please subscribe",
+# Said twice for a reason: German articles and pronouns ("die Datei, die die Werte hat", "Können Sie
+# sie löschen?", "Hast du ihr ihr Passwort gegeben?"), English "that that", "had had", "is is", "her
+# her"; intensifiers said twice on purpose. A repeat with a digit is never one ("8 0 8 0").
+DOUBLE_OK = {"der", "die", "das", "den", "dem", "des", "sie", "ihr", "that", "had", "is", "her", "sehr", "very", "so",
+             "ganz"}
+# What whisper writes for no speech: tags standing alone, not words ("[Musik]", "*lacht*", "♪"); not
+# an index ("array[index]") or a pattern ("*.py and *.js").
+NOISE_TAG = re.compile(r"(?<!\S)\[[^\]\[]{1,40}\](?=$|[\s.,;:!?])"
+                       r"|\((?:musik|music|applaus|applause|lachen|laughter|husten|cough)[^)]{0,20}\)"
+                       r"|(?<!\S)\*[^\W\d_][^*]{0,29}\*(?=$|[\s.,;:!?])|♪+", re.IGNORECASE)
+# What whisper makes up from silence or noise, learned from subtitles (it was trained on them). A text
+# is one when these cover nearly all of it (HALLUCINATION_SHARE); the strong ones are also taken
+# out of a longer text, as a sentence of their own (whisper adds them to trailing quiet).
+_STATION = r"(?:zdf|ard|swr|wdr|ndr|mdr|br|hr|funk|amara\.org|amara)"
+HALLUCINATIONS_STRONG = [re.compile(p, re.IGNORECASE) for p in (
+    rf"\buntertitel(?:ung)?\b(?:\s+\w+){{0,5}}?\s+{_STATION}\b(?:-?\s*community)?"
+    rf"(?:\s+(?:für|for)\s+{_STATION}\b)?(?:[\s,.]+\d{{4}})?",
+    r"\buntertitelung\b",
+    r"\b(?:vielen )?dank (?:fürs|für's|für das) zuschauen\b",
+    r"\bamara\.org\b",
+    r"\bthank(?:s| you) for watching\b",
+    r"\bsubtitles? by\b(?:\s+[\w.]+){0,3}",
+    r"\bplease subscribe\b",
+)]
+HALLUCINATIONS = HALLUCINATIONS_STRONG + [re.compile(p, re.IGNORECASE) for p in (
+    r"\bbis zum nächsten mal\b",
     r"^\W*you\W*$",
 )]
+HALLUCINATION_SHARE = 0.85  # of a text's letters the patterns must cover
 _PUNCT = ".,;:!?…\"'„“”‚‘’«»()"
 _ENDS_SENTENCE = (".", "!", "?", "…")
 
@@ -82,10 +102,31 @@ def _norm(token: str) -> str:
     return token.strip(_PUNCT).lower()
 
 
+def _covered(text: str, patterns) -> float:
+    """The share of text's letters and digits inside a match of one of the patterns."""
+    hit = [False] * len(text)
+    for pattern in patterns:
+        for match in pattern.finditer(text):
+            hit[match.start():match.end()] = [True] * (match.end() - match.start())
+    letters = [h for ch, h in zip(text, hit) if ch.isalnum()]
+    return sum(letters) / len(letters) if letters else 0.0
+
+
 def hallucination(text: str) -> bool:
-    """Whether text is what whisper makes up from silence, not speech."""
+    """Whether text is what whisper makes up from silence, not speech: nothing but tags, or nearly
+    all of it a subtitle credit or the like."""
     plain = NOISE_TAG.sub(" ", text).strip()
-    return not plain.strip(_PUNCT + " ") or any(p.search(plain) for p in HALLUCINATIONS)
+    return not plain.strip(_PUNCT + " ") or _covered(plain, HALLUCINATIONS) >= HALLUCINATION_SHARE
+
+
+def remove_credits(text: str) -> str:
+    """A sentence that is a subtitle credit, out of a longer text ("Öffne die Datei. Untertitel im
+    Auftrag des ZDF, 2020.")."""
+    pieces = re.split(r"(?<=[.!?])\s+", text.strip())
+    if len(pieces) < 2:
+        return text
+    kept = [p for p in pieces if _covered(p, HALLUCINATIONS_STRONG) < HALLUCINATION_SHARE]
+    return " ".join(kept) if kept else text
 
 
 def remove_fillers(text: str, language: str) -> str:
@@ -117,7 +158,9 @@ def remove_repeats(text: str) -> str:
                 continue
             if first[-1].endswith(_ENDS_SENTENCE) or not all(_norm(t) for t in first):
                 continue  # across a sentence's end, or only punctuation: meant
-            if n == 1 and (_norm(first[0]) in DOUBLE_OK or _norm(first[0]).isdigit()):
+            if any(re.search(r"\d", t) for t in first):
+                continue  # a number said ("8 0 8 0", "1 2 1 2"), not a stutter
+            if n == 1 and _norm(first[0]) in DOUBLE_OK:
                 continue
             if first[0][:1].isupper():
                 tokens[i + n] = second[0][:1].upper() + second[0][1:]  # it began a sentence
@@ -153,26 +196,49 @@ def tidy(text: str) -> str:
 
 
 def rules(text: str, language: str) -> str:
-    """The text without noise tags, hesitation sounds and stutters."""
+    """The text without noise tags, subtitle credits, hesitation sounds and stutters."""
     text = NOISE_TAG.sub(" ", text)
-    return tidy(remove_repeats(remove_fillers(remove_loops(text), language)))
+    return tidy(remove_repeats(remove_fillers(remove_loops(remove_credits(text)), language)))
+
+
+NEGATIONS = {"nicht", "nichts", "kein", "keine", "keinen", "keinem", "keiner", "keines", "nie", "niemals", "nirgends",
+             "not", "never", "nothing", "none", "nobody", "cannot"}
+# Where the speaker takes something back, a negation may go with what is dropped.
+CORRECTION = re.compile(r"\b(?:nein|warte|moment|ich meine|i mean|no wait|wait|scratch that|actually)\b", re.IGNORECASE)
+CODE_CHARS = "(){}[]=;<>`$|"
+CODE_WORDS = re.compile(r"\bdef\s|\bfunction\b|\breturn\b|\bimport\b|=>|\bconst\b|\blambda\b")
+
+
+def negations(text: str) -> int:
+    words = [_norm(t) for t in text.split()]
+    return sum(w in NEGATIONS or w.endswith("n't") or w.endswith("n’t") for w in words)
 
 
 def plausible(before: str, after: str) -> str:
-    """Why Claude's answer is more than a cleanup of before, or "" if it is one."""
+    """Why Claude's answer is more than a cleanup of before, or "" if it is one: empty, much longer
+    or shorter, code that was not dictated, a negation or a question gone (an answer, or the
+    opposite of what was said), many words that were not said (rephrased, translated)."""
+    if not before.strip():
+        return tr("Es gab nichts zu bereinigen.", "There was nothing to clean up.")
     if not after.strip():
         return tr("Claude gab keinen Text zurück.", "Claude gave back no text.")
     if "```" in after and "```" not in before:
         return tr("Claude hat Code geschrieben statt den Text zu bereinigen.", "Claude wrote code instead of cleaning the text.")
+    if any(after.count(c) > before.count(c) for c in CODE_CHARS) or (CODE_WORDS.search(after) and not CODE_WORDS.search(before)):
+        return tr("Claude hat Code geschrieben statt den Text zu bereinigen.", "Claude wrote code instead of cleaning the text.")
     grown = len(after) - len(before)
     if len(after) < 0.4 * len(before) or grown > max(20, 0.15 * len(before)):
         return tr("Claude hat den Text zu stark verändert.", "Claude changed the text too much.")
+    if negations(after) < negations(before) and not CORRECTION.search(before):
+        return tr("Claude hat eine Verneinung weggelassen.", "Claude left out a negation.")
+    if "?" in before and "?" not in after:
+        return tr("Claude hat eine Frage beantwortet statt sie zu bereinigen.", "Claude answered a question instead of cleaning it.")
     said = {_norm(t) for t in before.split()}
     said |= {part for word in said for part in re.split(r"[_\-./]", word) if part}
     words = [w for w in (_norm(t) for t in after.split()) if len(w) >= 4]
     new = [w for w in words if not _was_said(w, said)]
-    if len(words) >= 4 and len(new) > 0.35 * len(words):
-        return tr("Claude hat den Text umformuliert.", "Claude rephrased the text.")
+    if new and len(new) > 0.35 * len(words):
+        return tr("Claude hat den Text umformuliert oder übersetzt.", "Claude rephrased or translated the text.")
     return ""
 
 
@@ -196,10 +262,40 @@ class Cleaner:
     """What the core calls: rules always, Claude when asked. claude: the CLI's path; no_tools: the
     arguments that take every tool away (app.NO_TOOLS)."""
 
-    def __init__(self, claude: str, no_tools: tuple, run=subprocess.run):
+    def __init__(self, claude: str, no_tools: tuple, run=None):
         self._claude = claude
         self._no_tools = tuple(no_tools)
-        self._run = run
+        self._run = run or self._run_child
+        self._children = set()  # claude -p running now: stop() ends them
+        self._children_lock = threading.Lock()
+
+    def _run_child(self, argv, input, timeout, cwd, env, **_):
+        """subprocess.run, with the process known to stop() while it runs."""
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                encoding="utf-8", errors="replace", cwd=cwd, env=env)
+        with self._children_lock:
+            self._children.add(proc)
+        try:
+            try:
+                out, err = proc.communicate(input, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise
+        finally:
+            with self._children_lock:
+                self._children.discard(proc)
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+    def stop(self):
+        """The server stops: a smoothing under way ends with it."""
+        with self._children_lock:
+            children = list(self._children)
+        for proc in children:
+            try:
+                proc.kill()
+            except OSError:
+                pass
 
     def rules(self, text: str, language: str) -> str:
         return rules(text, language)
@@ -210,13 +306,13 @@ class Cleaner:
     def claude(self, text: str, language: str) -> str:
         """Claude's cleanup of text; CleanupError when there is none to trust."""
         argv = [self._claude, "-p", "--output-format", "json", "--no-session-persistence", "--model", CLAUDE_MODEL,
-                "--system-prompt", SYSTEM_PROMPT, *self._no_tools]
+                "--system-prompt", SYSTEM_PROMPT, *ISOLATED, *self._no_tools]
         body = text.replace("</transcript>", "</ transcript>")
         HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
             done = self._run(argv, input=f"<transcript>\n{body}\n</transcript>", capture_output=True,
                              encoding="utf-8", errors="replace", timeout=CLAUDE_TIMEOUT, cwd=str(HOME),
-                             env=child_env())
+                             env={**child_env(), **ISOLATED_ENV})
         except subprocess.TimeoutExpired:
             raise CleanupError(tr("Claude hat nicht rechtzeitig geantwortet.", "Claude did not answer in time."))
         except OSError as e:

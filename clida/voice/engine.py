@@ -2,11 +2,14 @@
 model the settings name, sends it recordings, and ends it after a while without one, since it holds
 the model in memory (half a gigabyte and more).
 
-One recording at a time. A worker that crashes, hangs or answers out of step is killed; the next
-recording starts a new one. Its log (whisper.cpp's own: the model, the CPU, no text) is
-~/.clida/voice/worker.log, new with each start.
+One recording at a time. A worker that crashes, hangs (also while it is being written to) or
+answers out of step is killed; the next recording starts a new one. Its log (whisper.cpp's own: the
+model, the CPU, no text) is ~/.clida/voice/worker.log, new with each start; the calibration's
+engines write worker-calibration.log, so they do not cut the main one short.
 """
 
+import functools
+import hashlib
 import itertools
 import json
 import os
@@ -15,14 +18,17 @@ import subprocess
 import threading
 import time
 import traceback
+from pathlib import Path
 
 from ..settings import tr
 from . import HOME
 from .core import EngineError, EngineMissing
 
 BIN = HOME / "bin" / "clida-whisper"
+NATIVE = Path(__file__).parent / "native"  # the worker's sources; install.py writes their digest next to BIN
 MODELS_DIR = HOME / "models"
 LOG = HOME / "worker.log"
+CALIBRATION_LOG = HOME / "worker-calibration.log"
 DIAG = HOME / "diag"  # while this file is there, the core logs each dictation's figures (never its text)
 
 # Where the models come from: a fixed revision of each repository on Hugging Face (both MIT), and the
@@ -49,6 +55,21 @@ LOAD_TIMEOUT = 120  # seconds to load a model
 ANSWER_BASE = 30  # seconds a transcription may take, and two more per second of audio
 IDLE = 30 * 60  # seconds without a recording until the worker ends
 PROMPT_MAX = 4096  # bytes of the vocabulary passed on (the worker's limit)
+STOP_WAIT = 2  # seconds stop() waits for a transcription to finish before it kills the worker
+
+
+@functools.lru_cache(maxsize=1)
+def worker_digest() -> str:
+    """What the worker is built from: a new CLIDA with other sources needs `clida voice install`."""
+    digest = hashlib.sha256()
+    for path in sorted(NATIVE.iterdir()):
+        if path.is_file():
+            digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()
+
+
+def stamp(binary) -> Path:
+    return Path(str(binary) + ".src")
 
 
 def threads() -> int:
@@ -74,10 +95,12 @@ def vad_url() -> str:
 class Engine:
     """settings: returns the settings' values (voiceModel names the model)."""
 
-    def __init__(self, settings, binary=None, models=None, idle=IDLE, popen=subprocess.Popen):
+    def __init__(self, settings, binary=None, models=None, idle=IDLE, popen=subprocess.Popen, log=None):
         """idle: seconds without a recording until the worker ends; None for an engine used once
-        and stopped (the calibration's), which then needs no thread watching it."""
+        and stopped (the calibration's), which then needs no thread watching it. log: the worker's
+        log file (LOG)."""
         self._settings = settings
+        self._log = log or LOG
         self._bin = binary or BIN
         self._models = models or MODELS_DIR
         self._idle = idle
@@ -116,7 +139,15 @@ class Engine:
     def status(self) -> dict:
         proc = self._proc
         return {"installed": not self.missing(), "missing": self.missing(), "model": self.model_name(),
-                "detector": (self._models / DETECT[0]).is_file(), "running": proc is not None and proc.poll() is None}
+                "detector": (self._models / DETECT[0]).is_file(), "running": proc is not None and proc.poll() is None,
+                "stale": self.stale()}
+
+    def stale(self) -> bool:
+        """Whether the worker there was built from other sources than CLIDA's now."""
+        try:
+            return os.access(self._bin, os.X_OK) and stamp(self._bin).read_text().strip() != worker_digest()
+        except OSError:
+            return True
 
     # -- use --------------------------------------------------------------------------------
 
@@ -148,17 +179,20 @@ class Engine:
             self._ensure()
             uid = next(self._ids)
             head = f"T {uid} {len(pcm) // 2} {language} {len(words)}\n".encode()
-            try:
-                self._proc.stdin.write(head + words + pcm[: len(pcm) - len(pcm) % 2])
-                self._proc.stdin.flush()
-            except OSError:
-                self._kill()
-                raise EngineError(tr("Der Whisper-Prozess ist abgestürzt.", "The whisper process crashed."))
+            # Written by a thread of its own: a worker that stops reading would hold this one for good;
+            # the answer's timeout covers the writing too, and killing the worker ends the write.
+            broken = []
+            writer = threading.Thread(target=_write, args=(self._proc.stdin, head + words + pcm[: len(pcm) - len(pcm) % 2],
+                                                           broken), name="voice-engine-write", daemon=True)
+            writer.start()
             seconds = len(pcm) / 32000
             answer = self._read(ANSWER_BASE + 2 * seconds)
             self._used = time.monotonic()
             if answer is None:
                 self._kill()
+                writer.join(2)
+                if broken:
+                    raise EngineError(tr("Der Whisper-Prozess ist abgestürzt.", "The whisper process crashed."))
                 raise EngineError(tr("Whisper hat nicht rechtzeitig geantwortet.", "Whisper did not answer in time."))
             if answer.get("id") != uid:
                 self._kill()
@@ -169,8 +203,20 @@ class Engine:
                     "ms": answer.get("ms"), "p": answer.get("p")}
 
     def stop(self):
-        with self._lock:
-            self._kill()
+        """End the worker. A transcription under way is not waited for long (the server stops):
+        the worker is killed, and the transcription fails."""
+        if self._lock.acquire(timeout=STOP_WAIT):
+            try:
+                self._kill()
+            finally:
+                self._lock.release()
+            return
+        proc = self._proc
+        if proc is not None:
+            try:
+                proc.kill()  # its reader sees the end; transcribe() cleans up under the lock
+            except OSError:
+                pass
 
     # -- the process ------------------------------------------------------------------------
 
@@ -185,7 +231,7 @@ class Engine:
                 "--vad-model", str(self._models / VAD[0]), "--threads", str(threads())]
         if (self._models / DETECT[0]).is_file():
             argv += ["--detect-model", str(self._models / DETECT[0])]
-        with open(LOG, "wb") as log:
+        with open(self._log, "wb") as log:
             self._proc = self._popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                      start_new_session=True)
         lines = queue.Queue()
@@ -246,6 +292,14 @@ class Engine:
                         self._kill()
                 finally:
                     self._lock.release()
+
+
+def _write(stream, data: bytes, broken: list):
+    try:
+        stream.write(data)
+        stream.flush()
+    except (OSError, ValueError):
+        broken.append(True)
 
 
 def _pump(stream, lines):

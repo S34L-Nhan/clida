@@ -36,6 +36,9 @@ namespace {
 
 constexpr long MAX_SAMPLES = 16000L * 130;  // the core stops at 120 s
 constexpr long MAX_PROMPT = 4096;
+constexpr size_t CHUNK_MAX = 16000 * 28;  // samples whisper gets at once: one window (30 s) and room
+constexpr float PIECE_MAX_S = 25.0f;  // seconds of speech before the VAD cuts a piece at a short pause
+constexpr size_t GAP = 1600;  // samples of silence between two pieces of speech, as whisper.cpp puts
 
 std::string json_string(const std::string & s) {
     std::string out = "\"";
@@ -132,6 +135,44 @@ int fitted_window(size_t samples) {
     return fitted < 1500 ? fitted : 0;
 }
 
+// The speech in pcm, without the silence, in chunks whisper takes at once. whisper.cpp would do
+// the same inside whisper_full (vad = true), but only after the window was fitted: the speech it
+// keeps, with a little overlap and silence put between the pieces, can be longer than the
+// recording, and what lies past the window is never heard. And with no timestamps it moves on
+// 30 s at a time, cutting a word that crosses; here a long recording is cut between pieces.
+std::vector<std::vector<float>> speech_chunks(whisper_vad_context * vad, const std::vector<float> & pcm) {
+    whisper_vad_params params = whisper_vad_default_params();
+    params.max_speech_duration_s = PIECE_MAX_S;
+    std::vector<std::vector<float>> chunks;
+    whisper_vad_segments * segments =
+        whisper_vad_segments_from_samples(vad, params, pcm.data(), static_cast<int>(pcm.size()));
+    if (!segments) return chunks;
+    const size_t overlap = static_cast<size_t>(params.samples_overlap * 16000.0f);
+    std::vector<float> chunk;
+    int n = whisper_vad_segments_n_segments(segments);
+    for (int i = 0; i < n; i++) {
+        // In centiseconds; the end a little later, as whisper.cpp does (not for the last piece).
+        size_t from = static_cast<size_t>(whisper_vad_segments_get_segment_t0(segments, i) * 160.0f);
+        size_t to = static_cast<size_t>(whisper_vad_segments_get_segment_t1(segments, i) * 160.0f);
+        if (i < n - 1) to += overlap;
+        to = std::min(to, pcm.size());
+        if (from >= to) continue;
+        if (!chunk.empty() && chunk.size() + GAP + (to - from) > CHUNK_MAX) {
+            chunks.push_back(std::move(chunk));
+            chunk.clear();
+        }
+        if (!chunk.empty()) chunk.insert(chunk.end(), GAP, 0.0f);
+        chunk.insert(chunk.end(), pcm.begin() + static_cast<long>(from), pcm.begin() + static_cast<long>(to));
+        while (chunk.size() > CHUNK_MAX) {  // a piece the VAD did not cut: cut where it must
+            chunks.emplace_back(chunk.begin(), chunk.begin() + static_cast<long>(CHUNK_MAX));
+            chunk.erase(chunk.begin(), chunk.begin() + static_cast<long>(CHUNK_MAX));
+        }
+    }
+    if (!chunk.empty()) chunks.push_back(std::move(chunk));
+    whisper_vad_free_segments(segments);
+    return chunks;
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -151,6 +192,16 @@ int main(int argc, char ** argv) {
     whisper_context * lid = o.detect_model.empty() ? nullptr
                           : whisper_init_from_file_with_params(o.detect_model.c_str(), cparams);
     whisper_state * detect = whisper_init_state(lid ? lid : ctx);
+    whisper_vad_context * vad = nullptr;
+    if (!o.vad_model.empty()) {
+        whisper_vad_context_params vparams = whisper_vad_default_context_params();
+        vparams.n_threads = o.threads;
+        vad = whisper_vad_init_from_file_with_params(o.vad_model.c_str(), vparams);
+        if (!vad) {
+            answer("{\"ready\":false,\"error\":" + json_string("cannot load " + o.vad_model) + "}");
+            return 1;
+        }
+    }
     answer("{\"ready\":true,\"model\":" + json_string(o.model) + ",\"detect\":" +
            json_string(lid ? o.detect_model : o.model) + ",\"system\":" +
            json_string(whisper_print_system_info()) + "}");
@@ -202,25 +253,33 @@ int main(int argc, char ** argv) {
         p.suppress_blank = true;
         p.suppress_nst = true;  // no [Musik], (Lachen) and the like
         p.initial_prompt = prompt.empty() ? nullptr : prompt.c_str();
-        if (o.fit) p.audio_ctx = fitted_window(pcm.size());
-        if (!o.vad_model.empty()) {
-            p.vad = true;  // only the speech is decoded: silence makes whisper invent subtitles
-            p.vad_model_path = o.vad_model.c_str();
+        p.vad = false;  // done here (speech_chunks): only the speech is decoded, silence makes whisper invent subtitles
+        // No speech found: nothing to transcribe, an empty text.
+        std::vector<std::vector<float>> chunks = vad ? speech_chunks(vad, pcm) : std::vector<std::vector<float>>{pcm};
+        std::string text;
+        bool failed = false;
+        for (auto & chunk : chunks) {
+            if (chunk.size() < 16000) chunk.resize(16000, 0.0f);  // whisper needs a second at least
+            if (o.fit) p.audio_ctx = fitted_window(chunk.size());
+            if (whisper_full(ctx, p, chunk.data(), static_cast<int>(chunk.size())) != 0) {
+                failed = true;
+                break;
+            }
+            for (int i = 0, n = whisper_full_n_segments(ctx); i < n; i++) {
+                const char * segment = whisper_full_get_segment_text(ctx, i);
+                if (segment) text += segment;
+            }
         }
-        if (whisper_full(ctx, p, pcm.data(), static_cast<int>(pcm.size())) != 0) {
+        if (failed) {
             fail(id, "whisper_full failed");
             continue;
-        }
-        std::string text;
-        for (int i = 0, n = whisper_full_n_segments(ctx); i < n; i++) {
-            const char * segment = whisper_full_get_segment_text(ctx, i);
-            if (segment) text += segment;
         }
         long ms = static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - began).count());
         answer("{\"id\":" + std::to_string(id) + ",\"ok\":true,\"text\":" + json_string(text) +
                ",\"language\":" + json_string(language) + ",\"ms\":" + std::to_string(ms) + odds_text + "}");
     }
+    if (vad) whisper_vad_free(vad);
     if (detect) whisper_free_state(detect);
     if (lid) whisper_free(lid);
     whisper_free(ctx);

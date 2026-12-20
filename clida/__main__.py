@@ -76,6 +76,7 @@ def main():
         server.serve_forever()
     finally:
         desk.voice.shutdown()  # the host bridge quits; the next server starts a new one
+        desk.voice_cleaner.stop()  # no claude -p left running
         desk.voice_engine.stop()
         desk.terminals.shutdown()
         server.server_close()
