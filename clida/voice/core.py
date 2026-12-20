@@ -802,7 +802,8 @@ class VoiceCore:
         if self._cleaner.hallucination(raw):
             # What whisper makes of noise ("Untertitel von ..."): not taken, but shown on request.
             return self._tell(P.message("notice", code="nothing_heard", raw=raw, window=utt.window))
-        text = self._cleaner.rules(raw, language)
+        # The rules, then the user's terms where whisper got them a letter off ("VoiceCorr").
+        text = vocabulary.fix_terms(self._cleaner.rules(raw, language), values.get("voiceVocabulary"))
         if not text.strip():
             return self._tell(P.message("notice", code="only_fillers", raw=raw, window=utt.window))
         smooth = effective(values, "voiceCleanup")

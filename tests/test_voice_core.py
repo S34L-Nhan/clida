@@ -349,6 +349,15 @@ class Processing(Base):
         self.assertEqual(self.cleaner.asked, ["Öffne die die Datei."], "Claude gets the text after the rules")
         self.assertEqual(self.of("cleaned")[-1], {"type": "cleaned", "id": uid, "text": "Öffne die Datei."})
 
+    def test_terms_put_right_before_claude(self):
+        # whisper got the user's term a letter off: the preview and Claude get it right, raw stays.
+        self.values.update(voiceCleanup="on", voiceVocabulary="CLIDA, VoiceCore")
+        self.engine.text = "Äh, öffne den VoiceCorr."
+        self.record(1.0)
+        result = self.of("result")[-1]
+        self.assertEqual((result["raw"], result["text"]), ("Äh, öffne den VoiceCorr.", "Öffne den VoiceCore."))
+        self.assertEqual(self.cleaner.asked, ["Öffne den VoiceCore."])
+
     def test_smoothing_fails(self):
         self.values["voiceCleanup"] = "on"
         self.cleaner.error = C.CleanupError("Claude rephrased the text.")

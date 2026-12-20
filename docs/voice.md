@@ -91,6 +91,8 @@ whisper is told what to expect before it listens, which makes it spell those wor
 - *Entwicklerbegriffe* (developer terms; on by default): a few sentences with commit, branch, merge request, build, pipeline, stack trace, deploy, staging, Jira, API and the like. Tested: "Build" instead of "Bild", "Stacktrace" instead of "Stockdrese", "Merge Request" instead of "Merch-Request", "Staging" instead of "Steaching". They stand in sentences, not as a list: given a long list, whisper wrote lists.
 - *Wörter, die Whisper kennen soll* (words whisper should know): your own names and terms, separated by commas: project names, ticket keys, classes. They come after the developer terms and win over them: whisper keeps only the last 224 tokens of what it is told, so the built-in sentences give way first.
 
+Being told only biases whisper: a term you say a little differently can still come out a letter off. So after the rules, your own terms that look like no ordinary word (camel case like *VoiceCore*, or a dot, underscore or digit like *settings.py*, six characters or more) are put right where the text has them one letter off, in other case, or in two words: *VoiceCorr*, *voicecore*, *Voice Core* and *NewEy-Mikrofon* become *VoiceCore* and *NewEye-Mikrofon*. Ordinary words, acronyms and short terms are left alone (*Commit*/*Commits*, *WMS*/*CMS*, *CMake*/*make*), as are a term with an ending (*des VoiceCores*) and names whose digits differ (*config1.py*). Claude's smoothing gets the text with the terms put right.
+
 The model stays loaded while it is used and goes after 30 minutes without a dictation; the next one loads it again (a second or three), while you speak.
 
 ## Calibrating

@@ -203,7 +203,7 @@ class Calibration:
         runs = {}
         for model in order:
             runs[model] = self._run(engine_for, model, indexes, prompt, lambda d, m=model: progress(f"model:{m}", d, len(indexes)),
-                                    stopped)
+                                    stopped, values.get("voiceVocabulary"))
             if runs[model] is None:
                 return None
         base = runs[current]
@@ -225,7 +225,7 @@ class Calibration:
             extra = ", ".join(vocabulary.words(values.get("voiceVocabulary")) + candidates)
             retry = self._run(engine_for, current, indexes,
                               vocabulary.prompt(extra, values.get("voiceDevWords", "on") == "on"),
-                              lambda d: progress("vocabulary", d, len(indexes)), stopped)
+                              lambda d: progress("vocabulary", d, len(indexes)), stopped, extra)
             if retry is None:
                 return None
             for word in candidates:
@@ -260,8 +260,9 @@ class Calibration:
         self.report["proposals"] = proposals(self.report, values)
         return self.report
 
-    def _run(self, engine_for, model: str, indexes: list, prompt: str, step, stopped=lambda: False):
-        """One model over all recordings; None if stopped() before one of them."""
+    def _run(self, engine_for, model: str, indexes: list, prompt: str, step, stopped=lambda: False, words=""):
+        """One model over all recordings; None if stopped() before one of them. words: the user's
+        words told to whisper, whose terms are put right as in a dictation."""
         engine = engine_for(model)
         heard, language, seconds, audio = {}, {}, 0.0, 0.0
         try:
@@ -276,7 +277,7 @@ class Calibration:
                 language[i] = result.get("language")
                 # As the user would get it: after the rules (a loop of a large model is gone then).
                 from . import cleanup  # here: cleanup needs the core, which needs this module
-                heard[i] = cleanup.rules((result.get("text") or "").strip(), language[i] or "de")
+                heard[i] = vocabulary.fix_terms(cleanup.rules((result.get("text") or "").strip(), language[i] or "de"), words)
                 step(n + 1)
         finally:
             engine.stop()
