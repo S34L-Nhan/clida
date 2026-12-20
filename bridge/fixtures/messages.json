@@ -1,0 +1,116 @@
+{
+  "about": "Examples of the voice bridge protocol, version 2 (bridge/PROTOCOL.md). tests/test_voice_protocol.py checks the server against them, `clida-voice.exe --selftest` the Windows bridge. A new bridge should pass them too.",
+  "hotkeys": {
+    "valid": {
+      "ctrl+alt+space": "ctrl+alt+space",
+      "Alt+Ctrl+Space": "ctrl+alt+space",
+      "shift + win + k": "shift+win+k",
+      "f9": "f9",
+      "F24": "f24",
+      "ctrl+shift+f12": "ctrl+shift+f12",
+      "alt+0": "alt+0",
+      "win+pagedown": "win+pagedown",
+      "shift+f9": "shift+f9",
+      "scrolllock": "scrolllock"
+    },
+    "invalid": [
+      "",
+      "a",
+      "space",
+      "ctrl+",
+      "+a",
+      "ctrl+ctrl+a",
+      "hyper+a",
+      "ctrl+alt+enter",
+      "ctrl+f25",
+      "ctrl+ä",
+      "cmd+a",
+      "ctrl+alt+space+x",
+      "pause",
+      "shift+a",
+      "shift+space",
+      "shift+1",
+      "ctrl+pause"
+    ]
+  },
+  "audio": [
+    {"id": 7, "seq": 3, "pcm_hex": "0100ff7f", "frame_hex": "01000700030000000100ff7f"},
+    {"id": 65535, "seq": 4294967295, "pcm_hex": "", "frame_hex": "0100ffffffffffff"}
+  ],
+  "bad_audio_hex": ["", "01000700", "02000700030000000100", "010007000300000001"],
+  "from_bridge": {
+    "valid": [
+      {
+        "type": "hello",
+        "protocol": 2,
+        "min": 2,
+        "os": "windows 10.0.26300",
+        "version": "3.0.0",
+        "caps": ["hotkey", "mic"],
+        "proof": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {"type": "hotkey", "state": "down"},
+      {"type": "hotkey", "state": "up", "extra": "ignored"},
+      {"type": "rec.started", "id": 7},
+      {"type": "rec.ended", "id": 7, "frames": 12, "reason": "stopped"},
+      {"type": "status", "mic": "ok", "hotkey": "registered", "devices": ["Mikrofon (Realtek(R) Audio)"], "device": ""},
+      {"type": "error", "code": "mic_denied", "message": "access denied"},
+      {"type": "error", "code": "mic_error", "message": "no audio from the device", "id": 7},
+      {"type": "device", "device": "Mikrofon (AMD Streaming Audio Device)"},
+      {"type": "device", "device": ""},
+      {"type": "ping"},
+      {"type": "pong"}
+    ],
+    "ignored": [{"type": "telemetry", "anything": 1}],
+    "invalid": [
+      {"protocol": 1},
+      {"type": "hello", "protocol": 2},
+      {"type": "hotkey", "state": "sideways"},
+      {"type": "rec.started", "id": "7"},
+      {"type": "rec.started", "id": -1},
+      {"type": "rec.ended", "id": 7},
+      {"type": "status", "devices": "one"},
+      {"type": "status", "mic": "maybe"},
+      {"type": "Hello", "protocol": 2, "min": 2, "os": "x", "version": "1"},
+      {"type": "error", "code": 5},
+      {"type": "device"},
+      {"type": "error", "code": "mic_error", "id": "7"}
+    ]
+  },
+  "from_server": [
+    {"type": "welcome", "protocol": 2, "config": {"hotkey": "ctrl+alt+space", "device": "", "max_seconds": 120}},
+    {"type": "config", "config": {"hotkey": "f9", "device": "Mikrofon", "max_seconds": 120}},
+    {"type": "rec.start", "id": 1},
+    {"type": "rec.stop", "id": 1},
+    {"type": "rec.cancel", "id": 1},
+    {"type": "focus"},
+    {"type": "bye", "reason": "shutdown"},
+    {"type": "ping"},
+    {"type": "pong"},
+    {"type": "something.new", "field": true}
+  ],
+  "negotiate": [
+    {"hello": [2, 2], "result": 2},
+    {"hello": [3, 2], "result": 2},
+    {"hello": [1, 1], "result": null},
+    {"hello": [4, 3], "result": null},
+    {"hello": [2, 3], "result": "error"}
+  ],
+  "auth": {
+    "about": "The proofs of PROTOCOL.md#connecting for these values: HMAC-SHA256 with the token as the key, hex in lower case.",
+    "token": "example-token_0123456789abcdefghijklmnopqrstu",
+    "bridge_nonce": "00112233445566778899aabbccddeeff",
+    "server_nonce": "f0e1d2c3b4a5968778695a4b3c2d1e0f",
+    "server_proof": "56a4f9181fa57e0528ceb19038e953276ba31f1eea5707cd2dc89feb53df0b19",
+    "bridge_proof": "b173a71b940350d0110b8e9f6a72dad68bce50d5f617c7e921b3ac6a96ea6464",
+    "header": "Clida-Bridge 00112233445566778899aabbccddeeff",
+    "bad_headers": [
+      "Bearer example-token_0123456789abcdefghijklmnopqrstu",
+      "Clida-Bridge",
+      "Clida-Bridge 0011",
+      "Clida-Bridge 00112233445566778899AABBCCDDEEFF",
+      "Clida-Bridge 00112233445566778899aabbccddeeff00",
+      "clida-bridge 00112233445566778899aabbccddeeff"
+    ]
+  }
+}

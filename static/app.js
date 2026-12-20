@@ -6,6 +6,7 @@ import DOMPurify from '/vendor/purify.es.mjs';
 import hljs from '/vendor/highlight.mjs';
 import { htmlToMarkdown } from '/static/paste.js';
 import { LANGUAGES, language, locale, setLanguage, t } from '/static/i18n.js';
+import { initVoice, labelVoice, micButton, openCalibration, voiceState, voiceSwitched } from '/static/voice.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -32,6 +33,7 @@ const ICONS = {
   restore: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 5v5h5"/></svg>',
   pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>',
   note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v10l-6 6H5z"/><path d="M13 20v-6h6"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>',
   memory: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM9 11h6M9 15h4"/></svg>',
   paperclip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>',
@@ -1236,7 +1238,8 @@ function buildView(tab) {
   const moveBtn = el('button', 'icon-btn f-worktrees');
   moveBtn.append(icon('branch'));
   moveBtn.onclick = () => openMoveDialog(tab);
-  actions.append(refresh, noteBtn, attach, moveBtn, resume, stop);
+  const micBtn = micButton();  // voice input, held to talk (static/voice.js)
+  actions.append(refresh, noteBtn, attach, micBtn, moveBtn, resume, stop);
   head.append(titleBox, widthCtl, seg, actions);
 
   const body = el('div', 'view-body');
@@ -4122,6 +4125,12 @@ let compactInstructions = null;
 const AUTO_COMPACT = ['auto', '100000', '150000', '200000', '300000', '500000', '1000000'];
 const defaultInstructions = () => state.settingsDefaults?.compactInstructions || '';
 
+// Voice input's settings, as the server holds them (null: the default).
+const voiceSettings = { voiceHotkey: null, voiceMode: 'auto', voiceSilence: '1.2', voiceSend: 'preview',
+  voiceLanguage: 'auto', voiceModel: 'small', voiceMicrophone: null, voiceDevWords: 'on', voiceVocabulary: null };
+const voiceItem = (key, rest) => ({ key, label: `settings.${key}`, hint: `settings.${key}Hint`,
+  value: () => voiceSettings[key], apply: (value) => { voiceSettings[key] = value; }, ...rest });
+
 const SETTINGS = [
   {
     section: 'settings.general',
@@ -4147,6 +4156,38 @@ const SETTINGS = [
         // The default text stays unset, so it follows the language; an emptied field means none.
         stored: (text) => (text.trim() === defaultInstructions().trim() ? null : text.trim()),
         apply: (value) => { compactInstructions = value; } },
+    ],
+  },
+  {
+    // Voice input (static/voice.js; the server applies them, see clida/voice). Shown while it is on.
+    section: 'settings.voice',
+    cls: 'f-voice',
+    items: [
+      voiceItem('voiceHotkey', { kind: 'hotkey', value: () => voiceSettings.voiceHotkey ?? 'ctrl+alt+space' }),
+      voiceItem('voiceMode', { choices: () => ['auto', 'hold', 'toggle'].map((mode) => [mode, t(`voice.mode.${mode}`)]) }),
+      voiceItem('voiceSilence', { choices: () => ['0.8', '1.2', '2', '3'].map((s) => [s, t('voice.silence', { s: s.replace('.', language() === 'de' ? ',' : '.') })]),
+        note: () => (voiceSettings.voiceMode === 'auto' ? null : t('voice.silenceOnlyAuto')) }),
+      voiceItem('voiceSend', { choices: () => ['preview', 'countdown', 'direct'].map((how) => [how, t(`voice.sendHow.${how}`)]) }),
+      voiceItem('voiceLanguage', { choices: () => ['auto', 'de', 'en'].map((lang) => [lang, t(`voice.lang.${lang}`)]) }),
+      voiceItem('voiceModel', {
+        choices: () => ['small', 'medium', 'turbo'].map((model) => [model, t(`voice.model.${model}`)]),
+        note: () => (voiceState() && voiceState().engine && !voiceState().engine.installed
+          ? t('voice.installNote', { model: voiceSettings.voiceModel }) : null),
+      }),
+      voiceItem('voiceMicrophone', {
+        choices: () => {
+          const devices = voiceState()?.bridge?.devices || [];
+          const chosen = voiceSettings.voiceMicrophone;
+          return [['', t('voice.micDefault')], ...[...devices, ...(chosen && !devices.includes(chosen) ? [chosen] : [])]
+            .map((name) => [name, name])];
+        },
+        value: () => voiceSettings.voiceMicrophone ?? '',
+      }),
+      { key: 'voiceCalibrate', kind: 'action', label: 'settings.voiceCalibrate', hint: 'settings.voiceCalibrateHint',
+        button: 'voice.calib.open', run: () => { $('#settings-dialog').close(); openCalibration(); } },
+      voiceItem('voiceDevWords', { choices: () => [['on', t('feat.on')], ['off', t('feat.off')]] }),
+      voiceItem('voiceVocabulary', { kind: 'text', max: 500, value: () => voiceSettings.voiceVocabulary ?? '',
+        stored: (text) => text.trim() || null }),
     ],
   },
   {
@@ -4185,7 +4226,11 @@ function featureGroups() {
   const groups = [];
   for (const f of featureTable) {
     let group = groups.find((g) => g.id === f.group);
-    if (!group) groups.push(group = { id: f.group, section: `feat.${f.group}`, items: [] });
+    if (!group) {
+      groups.push(group = { id: f.group, section: `feat.${f.group}`, items: [] });
+      const members = group.items;
+      group.summary = () => t('settings.onCount', { on: members.filter((item) => item.value() === 'on').length, n: members.length });
+    }
     group.items.push({
       key: f.key, label: `feat.${f.key}`, hint: `feat.${f.key}Hint`, experimental: f.experimental,
       // A feature that does nothing without another says so while that one is off; it can still be set.
@@ -4215,6 +4260,7 @@ function applyFeature(key, value) {
   const was = features[key];
   features[key] = value;
   paintFeatures();
+  if (key === 'voice') voiceSwitched();  // also on the first load: connects its events
   if (was === undefined || was === value) return;  // the first load: nothing is drawn from it yet
   // What is drawn from data loaded only while on: the chats' bars, the start page, the hint to keep chats.
   for (const tab of state.tabs) renderContextBar(tab);
@@ -4355,26 +4401,30 @@ async function refreshSettingDefaults() {
 
 function openSettings() {
   $('#settings-error').textContent = '';
+  $('#settings-search').value = '';
   renderSettings();
   $('#settings-dialog').showModal();
   showSettingsTab(store.get('settingsTab', 'general'));
-  if (store.get('settingsTab', 'general') === 'general') $('#settings-body select')?.focus();
+  $('#settings-search').focus();  // typing finds a setting at once
 }
 
 // Drawn anew with the focus where it was: a save of one setting must not take it from the next.
 function renderSettings() {
   const focused = document.activeElement?.id;
+  const head = document.activeElement?.matches('.fold-head') && document.activeElement.parentElement.dataset.fold;
   renderSettingGroups($('#settings-body'), SETTINGS);
   renderSettingGroups($('#features-body'), featureGroups());
   // The server did not send them (yet): said so, instead of an empty tab; the status tries again.
   if (!featureTable.length) $('#features-body').replaceChildren(el('p', 'settings-hint', t('feat.unavailable')));
   if (focused?.startsWith('setting-')) $(`#${CSS.escape(focused)}`)?.focus();
+  if (head) $(`#settings-dialog .fold[data-fold="${CSS.escape(head)}"] > .fold-head`)?.focus();
+  afterSettingsRender();
 }
 
 function renderSettingGroups(body, groups) {
   body.replaceChildren(...groups.map((group) => {
-    const section = el('section', 'settings-section');
-    section.append(el('h3', '', t(group.section)));
+    const section = el('div', 'fold-body');
+    let warned = false;
     for (const item of group.items) {
       const text = el('div', 'settings-text');
       const label = el('label', '', t(item.label));
@@ -4387,9 +4437,24 @@ function renderSettingGroups(body, groups) {
         text.append(hint);
       }
       const note = item.note?.();
-      if (note) text.append(el('p', 'settings-hint settings-warn', note));
+      if (note) {
+        text.append(el('p', 'settings-hint settings-warn', note));
+        warned = true;
+      }
       if (item.kind === 'text') {
         section.append(textSetting(item, text));
+        continue;
+      }
+      if (item.kind === 'hotkey') {
+        section.append(hotkeySetting(item, text));
+        continue;
+      }
+      if (item.kind === 'action') {
+        const run = el('button', 'btn', t(item.button));
+        run.onclick = item.run;
+        const row = el('div', 'settings-row');
+        row.append(text, run);
+        section.append(row);
         continue;
       }
       const select = el('select');
@@ -4412,8 +4477,229 @@ function renderSettingGroups(body, groups) {
       row.append(text, select);
       section.append(row);
     }
-    return section;
+    return foldSection(group.section, t(group.section), section,
+      { cls: group.cls, summary: (group.summary || valuesSummary)(group), warned });
   }));
+}
+
+// ---- modules that open and close (settings) --------------------------------------------
+// Each section of a settings tab is a module (<details>). Which are open is kept per module, over
+// redraws and restarts; at first all are closed. Closed, the head still says what is set (summary)
+// and whether a note waits inside (!).
+const foldsOpen = new Set(store.get('settingsOpen', []));
+
+// open: as the caller wants it now (a filter showing its hits), not as kept.
+function foldSection(id, title, body, { cls = '', summary = '', warned = false, open = null } = {}) {
+  const details = el('details', `fold ${cls}`.trim());
+  details.dataset.fold = id;
+  details.open = open ?? foldsOpen.has(id);
+  const head = el('summary', 'fold-head');
+  head.append(icon('chevronRight'), el('h3', '', title));
+  if (warned) {
+    const mark = el('span', 'fold-warn', '!');
+    mark.title = t('settings.foldWarn');
+    head.append(mark);
+  }
+  const said = el('span', 'fold-summary', summary);
+  said.title = summary;
+  head.append(said);
+  head.onclick = () => keepFold(id, !details.open);  // the user's own click: kept
+  details.ontoggle = updateFoldAll;
+  details.append(head, body);
+  return details;
+}
+
+function keepFold(id, open) {
+  if (open) foldsOpen.add(id);
+  else foldsOpen.delete(id);
+  store.set('settingsOpen', [...foldsOpen]);
+}
+
+// What a closed module says it holds: what its choices and key combinations are set to.
+function valuesSummary(group) {
+  return group.items.map((item) => {
+    if (item.kind === 'hotkey') return keyLabel(String(item.value()).replace(/\bwin\b/, 'cmd'));
+    if (item.kind || !item.choices) return null;
+    const value = String(item.pending ? item.latest : item.value());
+    return item.choices().find(([choice]) => String(choice) === value)?.[1];
+  }).filter(Boolean).join(' · ');
+}
+
+// The modules of the tab shown (not those of another tab, nor one hidden with its feature).
+const shownFolds = () => [...document.querySelectorAll('#settings-dialog .fold')].filter((fold) => fold.getClientRects().length);
+
+function updateFoldAll() {
+  const button = $('#settings-fold-all');
+  const folds = shownFolds();
+  button.hidden = folds.length < 2;
+  button.textContent = t(folds.length && folds.every((fold) => fold.open) ? 'settings.collapseAll' : 'settings.expandAll');
+}
+
+function foldAll() {
+  const folds = shownFolds();
+  const open = !folds.every((fold) => fold.open);
+  for (const fold of folds) {
+    fold.open = open;
+    keepFold(fold.dataset.fold, open);
+  }
+  updateFoldAll();
+}
+
+// ---- the settings' bar, search and pages -------------------------------------------------
+// On the left the four areas (pages); the one shown lists its categories, which are the modules of
+// its page, and a click on one scrolls there. The search above them looks through every page at
+// once: the pages stand one under the other then, with only the settings that match, their modules
+// open; the bar lists the categories with hits. The page scrolls on its own, under the dialog's
+// head, so its close button stays in reach.
+const SETTINGS_PAGES = { general: 'settings.tabGeneral', features: 'settings.tabFeatures', keys: 'settings.tabKeys',
+  connectors: 'settings.tabConnectors' };
+const settingsQuery = () => ($('#settings-search')?.value || '').trim().toLowerCase();
+let settingsHits = new Set();  // the modules with hits, while searching
+let settingsJump = null;  // the module to scroll to once its page is drawn (keys and connectors load first)
+let settingsMarked = null;  // the category last clicked: marked while it is in view, even where the page cannot scroll to it
+
+// A module or category of a feature that is off (class f-<name>): hidden, so no hit either.
+const featureHidden = (cls) => (cls || '').split(/\s+/).some((name) => name.startsWith('f-') && !feature(name.slice(2)));
+
+const kbTitle = (group) => (group === 'app' ? t('kb.app') : `${t('kb.cli')} · ${t(`kb.ctx.${group}`)}`);
+
+function settingsCategories(page) {
+  if (page === 'general') return SETTINGS.map((group) => ({ id: group.section, title: t(group.section), cls: group.cls }));
+  if (page === 'features') return featureGroups().map((group) => ({ id: group.section, title: t(group.section) }));
+  if (page === 'keys') return ['app', ...KB_CONTEXTS].map((group) => ({ id: `kb.${group}`, title: kbTitle(group) }));
+  return CONNECTOR_KINDS.map((kind) => ({ id: `conn.${kind}`, title: t(`conn.${kind}`) }));
+}
+
+function renderSettingsNav() {
+  const searching = !!settingsQuery();
+  const shown = store.get('settingsTab', 'general');
+  $('.settings-nav').setAttribute('aria-label', t('settings.navLabel'));
+  for (const sub of document.querySelectorAll('[data-nav-sub]')) {
+    const page = sub.dataset.navSub;
+    const categories = settingsCategories(page)
+      .filter((category) => !featureHidden(category.cls) && (!searching || settingsHits.has(category.id)));
+    sub.hidden = searching ? !categories.length : page !== shown;
+    $(`[data-settings-tab="${page}"]`).hidden = searching && !categories.length;
+    sub.replaceChildren(...categories.map((category) => {
+      const button = el('button', `settings-nav-item ${category.cls || ''}`.trim(), category.title);
+      button.type = 'button';
+      button.title = category.title;
+      button.dataset.navFold = category.id;
+      button.onclick = () => jumpToFold(page, category.id);
+      return button;
+    }));
+  }
+  markSettingsNav();
+}
+
+// The category the page is scrolled to: marked in the bar.
+function markSettingsNav() {
+  const pages = $('#settings-pages');
+  const folds = shownFolds();
+  let current = folds[0];
+  for (const fold of folds) if (fold.offsetTop <= pages.scrollTop + 24) current = fold;
+  const scrolls = pages.scrollHeight > pages.clientHeight + 4;
+  if (scrolls && pages.scrollTop + pages.clientHeight >= pages.scrollHeight - 4) current = folds[folds.length - 1];  // the end: the last one, however short
+  const marked = folds.find((fold) => fold.dataset.fold === settingsMarked);
+  if (marked && marked.offsetTop >= pages.scrollTop - 4 && marked.offsetTop < pages.scrollTop + pages.clientHeight - 30) current = marked;
+  for (const button of document.querySelectorAll('.settings-nav-item')) {
+    button.classList.toggle('on', !!current && button.dataset.navFold === current.dataset.fold);
+  }
+}
+
+function jumpToFold(page, id) {
+  if (!settingsQuery() && store.get('settingsTab', 'general') !== page) showSettingsTab(page);
+  settingsJump = id;
+  scrollToJump();
+}
+
+function scrollToJump() {
+  if (!settingsJump) return;
+  const fold = $(`#settings-pages .fold[data-fold="${CSS.escape(settingsJump)}"]`);
+  if (!fold?.getClientRects().length) return;  // not drawn yet: its page's next drawing comes back here
+  settingsJump = null;
+  settingsMarked = fold.dataset.fold;
+  if (!fold.open) {
+    fold.open = true;
+    keepFold(fold.dataset.fold, true);
+  }
+  $('#settings-pages').scrollTo({ top: fold.offsetTop - 4, behavior: 'smooth' });
+  fold.querySelector('.fold-head').focus({ preventScroll: true });
+  fold.classList.remove('fold-flash');
+  void fold.offsetWidth;  // the flash again, also on a second click
+  fold.classList.add('fold-flash');
+  markSettingsNav();
+}
+
+// What a row is found by: its name, hint and choices, a shortcut's keys, a connector's name.
+const SEARCH_ROWS = '.settings-row, .kb-row:not(.kb-columns), .conn-row';
+function searchText(row) {
+  const parts = [...row.querySelectorAll('.settings-text, option, .kb-what, .kb-keys, .conn-what')].map((node) => node.textContent);
+  const hotkey = row.querySelector('.settings-hotkey');
+  if (hotkey) parts.push(hotkey.value);
+  return parts.join(' ').toLowerCase();
+}
+
+// Which page shows, or while searching what matches. Called after each drawing of a page: that
+// draws the modules anew.
+function layoutSettings() {
+  const query = settingsQuery();
+  const words = query.split(/\s+/).filter(Boolean);
+  const dialog = $('#settings-dialog');
+  const searching = words.length > 0;
+  const was = dialog.classList.contains('searching');
+  dialog.classList.toggle('searching', searching);
+  const shown = store.get('settingsTab', 'general');
+  const matches = (text) => words.every((word) => text.includes(word));
+  settingsHits = new Set();
+  let found = false;
+  for (const page of document.querySelectorAll('.settings-page')) {
+    const body = page.querySelector(':scope > div');
+    page.hidden = body.hidden = !searching && page.dataset.page !== shown;
+    if (!searching) {
+      if (was) for (const fold of page.querySelectorAll('.fold')) fold.open = foldsOpen.has(fold.dataset.fold);
+      continue;
+    }
+    let pageHit = false;
+    for (const fold of page.querySelectorAll('.fold')) {
+      if (featureHidden(fold.className)) continue;
+      const titleHit = matches(fold.querySelector('.fold-head h3').textContent.toLowerCase());
+      let rows = 0;
+      for (const row of fold.querySelectorAll(SEARCH_ROWS)) {
+        const hit = titleHit || matches(searchText(row));
+        row.classList.toggle('search-miss', !hit);
+        rows += hit;
+      }
+      const hit = titleHit || rows > 0;
+      fold.classList.toggle('search-miss', !hit);
+      if (hit) {
+        fold.open = true;  // shown, not kept
+        settingsHits.add(fold.dataset.fold);
+        pageHit = true;
+      }
+    }
+    page.classList.toggle('search-miss', !pageHit);
+    found ||= pageHit;
+  }
+  $('#settings-no-hits').hidden = !searching || found;
+  $('#settings-page-title').textContent = searching ? t('settings.searchResults') : t(SETTINGS_PAGES[shown]);
+  // Changed shortcuts are saved with the shortcuts' own buttons, also from the search.
+  const keyButtons = searching ? kbChanged() : shown === 'keys';
+  $('#keys-actions').hidden = !keyButtons;
+  $('#settings-actions').hidden = keyButtons;
+  renderSettingsNav();
+  updateFoldAll();
+  if (searching) {
+    // Pages that have not loaded yet: loaded now, and searched as they come (their drawing calls back).
+    if (!state.kb) openKeysTab();
+    if (!state.conn) openConnectorsTab();
+  }
+}
+
+function afterSettingsRender() {
+  if (!$('#settings-dialog').open) return;
+  layoutSettings();
+  scrollToJump();
 }
 
 // A setting of free text: the field under its label, saved when it loses the focus; "Standard"
@@ -4433,6 +4719,57 @@ function textSetting(item, text) {
   const row = el('div', 'settings-row settings-row-text');
   row.append(head, area);
   return row;
+}
+
+// A setting that is a key combination: focus the field and press it; "Standard" puts the default
+// back. Only keys a host bridge can register (clida/voice/protocol.py checks again).
+function hotkeySetting(item, text) {
+  const input = el('input', 'settings-hotkey');
+  input.id = `setting-${item.key}`;
+  input.readOnly = true;
+  const show = () => { input.value = keyLabel(String(item.value()).replace(/\bwin\b/, 'cmd')); };
+  show();
+  input.onfocus = () => {
+    input.value = '';
+    input.placeholder = t('voice.pressKeys');
+  };
+  input.onblur = show;
+  input.onkeydown = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.key === 'Escape' || ev.key === 'Tab') {
+      input.blur();
+      return;
+    }
+    const combo = hotkeyOf(ev);
+    if (!combo) return;  // a modifier alone, so far
+    input.blur();
+    saveSetting(item, { value: combo });
+  };
+  const reset = el('button', 'btn', t('settings.reset'));
+  reset.onclick = () => saveSetting(item, { value: null });
+  const controls = el('div', 'settings-hotkey-box');
+  controls.append(input, reset);
+  const row = el('div', 'settings-row');
+  row.append(text, controls);
+  return row;
+}
+
+// Pause is none: Windows reports it pressed and let go at once, so it cannot be held.
+const HOTKEY_NAMED = { Space: 'space', Insert: 'insert', Delete: 'delete', Home: 'home', End: 'end', PageUp: 'pageup',
+  PageDown: 'pagedown', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', ScrollLock: 'scrolllock' };
+// A key event as a hotkey ("ctrl+alt+space"); null for a key a bridge cannot register, or a
+// modifier alone. A letter is the one on the key (ev.key), as the bridge registers it: on a German
+// keyboard Z is where an American one has Y. Only when the key gives no plain letter (Ctrl+Alt is
+// AltGr there: Q gives @) is it the key's place.
+function hotkeyOf(ev) {
+  const code = ev.code || '';
+  const letter = /^[a-z]$/i.test(ev.key || '') ? ev.key.toLowerCase() : null;
+  const key = /^Key[A-Z]$/.test(code) ? letter || code.slice(3).toLowerCase()
+    : /^Digit[0-9]$/.test(code) ? code.slice(5)
+      : /^F([1-9]|1[0-9]|2[0-4])$/.test(code) ? code.toLowerCase() : HOTKEY_NAMED[code];
+  if (!key) return null;
+  return [ev.ctrlKey && 'ctrl', ev.altKey && 'alt', ev.shiftKey && 'shift', ev.metaKey && 'win', key].filter(Boolean).join('+');
 }
 
 // One save at a time, in order: arrow keys in a select fire a change per step, and answers that
@@ -4479,6 +4816,7 @@ function applyLanguage(lang) {
   setLanguage(lang);
   store.set('language', language());
   translatePage();
+  labelVoice();
   refreshSettingDefaults();
   for (const tab of state.tabs) {
     labelView(tab);
@@ -4629,7 +4967,7 @@ function kbProblems(rows) {
 }
 
 async function openKeysTab() {
-  state.kb ||= { saved: null, app: {}, cli: {}, capturing: null, notice: null, filter: '' };
+  state.kb ||= { saved: null, app: {}, cli: {}, capturing: null, notice: null };
   renderKeys();
   try {
     state.kb.saved = await api('GET', '/api/keybindings');
@@ -4647,37 +4985,29 @@ function renderKeys(focusId = null) {
     body.replaceChildren(el('p', 'settings-hint', t('kb.loading')));
     return;
   }
-  const keep = body.scrollTop;
+  const keep = $('#settings-pages').scrollTop;
   const rows = kbRows();
   const problems = kbProblems(rows);
   const head = el('div', 'kb-head');
   head.append(el('p', 'settings-hint', t('kb.hint', { file: kb.saved.cli_file })));
   if (kb.saved.cli_error) head.append(el('p', 'settings-hint settings-warn', t('kb.cliError', { file: kb.saved.cli_file, error: kb.saved.cli_error })));
-  const filter = el('input', 'kb-filter');
-  filter.type = 'search';
-  filter.placeholder = t('kb.filter');
-  filter.value = kb.filter;
-  filter.oninput = () => {
-    kb.filter = filter.value;
-    renderKeys();
-    $('#keys-body .kb-filter')?.focus();
-  };
   const columns = el('div', 'kb-row kb-columns');
   columns.append(el('span', '', t('kb.what')), el('span', '', t('kb.current')), el('span', '', t('kb.new')), el('span'));
-  head.append(filter, columns);
-  const query = kb.filter.trim().toLowerCase();
+  head.append(columns);
   const sections = [];
   for (const group of ['app', ...KB_CONTEXTS]) {
-    const members = rows.filter((row) => row.group === group && (!query || `${row.label} ${row.id} ${row.keys.map(keyLabel).join(' ')}`.toLowerCase().includes(query)));
+    const members = rows.filter((row) => row.group === group);
     if (!members.length) continue;
-    const section = el('section', 'kb-section');
-    section.append(el('h3', '', group === 'app' ? t('kb.app') : `${t('kb.cli')} · ${t(`kb.ctx.${group}`)}`));
+    const section = el('div', 'fold-body');
     section.append(...members.map((row) => kbRow(row, problems.get(row.id))));
-    sections.push(section);
+    const changed = members.filter((row) => row.pending).length;
+    const summary = [t('kb.countN', { n: members.length }), changed ? t('kb.changedN', { n: changed }) : ''].filter(Boolean).join(' · ');
+    sections.push(foldSection(`kb.${group}`, kbTitle(group), section,
+      { cls: 'kb-section', summary, warned: members.some((row) => problems.has(row.id)) }));
   }
-  if (!sections.length) sections.push(el('p', 'settings-hint', t('list.noMatches')));
   body.replaceChildren(head, ...sections);
-  body.scrollTop = keep;
+  $('#settings-pages').scrollTop = keep;
+  afterSettingsRender();
   const blocked = [...problems.values()].some((p) => p.kind === 'conflict');
   $('#keys-save').disabled = !kbChanged() || blocked || !!kb.capturing;
   $('#keys-discard').disabled = !kbChanged();
@@ -4849,16 +5179,18 @@ function renderConnectors() {
   head.append(hint, refresh);
   body.replaceChildren(head, ...CONNECTOR_KINDS.map(connSection));
   if (focused) $(`#${CSS.escape(focused)}`)?.focus();
+  afterSettingsRender();
 }
 
 function connSection(kind) {
-  const section = el('section', 'conn-section');
-  section.append(el('h3', '', t(`conn.${kind}`)));
+  const section = el('div', 'fold-body');
   const { data, error, loading } = state.conn[kind] || {};
+  const fold = (summary = '', warned = false) => foldSection(`conn.${kind}`, t(`conn.${kind}`), section,
+    { cls: `conn-section${loading ? ' loading' : ''}`, summary, warned });
   if (!data) {
     if (error) section.append(el('p', 'settings-hint settings-warn', error));
     else if (loading) section.append(el('p', 'settings-hint', t(kind === 'mcp' ? 'conn.loadingMcp' : 'conn.loading')));
-    return section;
+    return fold(loading ? t('conn.loading') : '', !!error);
   }
   if (kind === 'gitlab') {
     if (!data.available) section.append(el('p', 'settings-hint', t('conn.noGlab')));
@@ -4866,7 +5198,7 @@ function connSection(kind) {
   } else if (kind === 'github') {
     if (!data.available) {
       section.append(el('p', 'settings-hint', t('conn.noGcm')));
-      return section;
+      return fold();
     }
     section.append(...data.accounts.map(githubRow));
     if (!data.accounts.length) {
@@ -4887,9 +5219,11 @@ function connSection(kind) {
     if (!servers.length) section.append(el('p', 'settings-hint', t('conn.noMcp')));
     section.append(...servers.map((server) => mcpRow(server, data.manage_url)));
     section.append(el('p', 'settings-hint conn-foot', t('conn.mcpHint')));
+    const troubled = servers.filter((server) => server.state === 'failed' || server.state === 'auth').length;
+    return fold([t('conn.serversN', { n: servers.length }), troubled ? t('conn.troubledN', { n: troubled }) : ''].filter(Boolean).join(' · '),
+      troubled > 0);
   }
-  if (loading) section.classList.add('loading');
-  return section;
+  return fold(data.available ? t('conn.accountsN', { n: data.accounts.length }) : '');
 }
 
 // One access: what it is and may do on the left, its buttons on the right, a message below.
@@ -5098,20 +5432,15 @@ async function closeSettings() {
 
 function showSettingsTab(name) {
   store.set('settingsTab', name);
+  $('#settings-search').value = '';  // an area chosen: the search is over
   for (const button of document.querySelectorAll('[data-settings-tab]')) {
     const on = button.dataset.settingsTab === name;
     button.classList.toggle('on', on);
     button.setAttribute('aria-selected', String(on));
   }
-  $('#settings-dialog').classList.toggle('wide', !['general', 'features'].includes(name));
-  $('#settings-body').hidden = name !== 'general';
-  $('#features-body').hidden = name !== 'features';
-  $('#settings-actions').hidden = name === 'keys';
-  $('#keys-body').hidden = name !== 'keys';
-  $('#keys-actions').hidden = name !== 'keys';
-  $('#connectors-body').hidden = name !== 'connectors';
-  $('#settings-actions').hidden = name === 'keys';
   $('#settings-error').textContent = '';
+  layoutSettings();
+  $('#settings-pages').scrollTop = 0;
   if (name === 'keys') openKeysTab();
   if (name === 'connectors') openConnectorsTab();
 }
@@ -6652,6 +6981,29 @@ function wire() {
   for (const button of document.querySelectorAll('[data-settings-tab]')) {
     button.onclick = () => showSettingsTab(button.dataset.settingsTab);
   }
+  const search = $('#settings-search');
+  search.oninput = () => {
+    $('#settings-pages').scrollTop = 0;
+    layoutSettings();
+  };
+  search.onkeydown = (ev) => {
+    ev.stopPropagation();  // text, not shortcuts
+    if (ev.key === 'Escape' && search.value) {  // Esc empties the search first, then closes
+      ev.preventDefault();
+      search.value = '';
+      layoutSettings();
+    }
+  };
+  $('#settings-fold-all').onclick = foldAll;
+  let marking = false;
+  $('#settings-pages').addEventListener('scroll', () => {
+    if (marking) return;
+    marking = true;
+    requestAnimationFrame(() => {
+      marking = false;
+      markSettingsNav();
+    });
+  });
   $('#keys-save').onclick = saveKeys;
   $('#keys-discard').onclick = discardKeys;
   $('#keys-reset-all').onclick = resetAllKeys;
@@ -6815,6 +7167,8 @@ async function start() {
   }
   state.claimed = true;
   wire();
+  initVoice({ api, toast, el, icon, activeTab, sendToChat, feature, keyLabel,
+    tabOpen: (tab) => state.tabs.includes(tab), setting: (key) => state.serverSettings?.[key] });
   if (store.get('collapsed', false)) {
     $('#app').classList.add('collapsed');
     $('.sidebar').inert = true;

@@ -16,6 +16,7 @@ Every feature of CLIDA in detail. The interface is in German (default) or Englis
 - [Start page](#start-page)
 - [Notes](#notes)
 - [Attachments](#attachments)
+- [Voice input](voice.md) (a page of its own)
 
 The [working state](working-state.md) and the [settings](settings.md) have pages of their own.
 

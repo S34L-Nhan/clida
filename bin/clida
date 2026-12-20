@@ -21,7 +21,7 @@ else PLATFORM=linux; fi
 
 usage() {
   cat <<EOF
-Usage: clida [open|start|stop|restart|status|update|dev|main|serve|url|shortcut]
+Usage: clida [open|start|stop|restart|status|update|dev|main|serve|url|shortcut|voice]
 
   open     (default) start the server if needed and open the window, or bring the open one to the front
   app      like open; on WSL it then keeps WSL alive while the server runs (desktop shortcut target)
@@ -36,6 +36,9 @@ Usage: clida [open|start|stop|restart|status|update|dev|main|serve|url|shortcut]
   serve    run the server in the foreground (logs to the terminal)
   url      print a one-time login URL (valid 60 s), e.g. for another browser
   shortcut create or update the CLIDA shortcut (WSL: Windows desktop, macOS: ~/Applications)
+  voice    voice input: "clida voice install" builds whisper.cpp and the host bridge and fetches
+           the model (needs git, cmake, a C++ compiler; on WSL mingw-w64 for the bridge);
+           "clida voice status" shows what is there
 EOF
 }
 
@@ -489,6 +492,7 @@ for t in live:
   serve) ensure_deps; cd "$ROOT"; exec python3 -m clida --port "$PORT" ;;
   url) start_server; login_url ;;
   shortcut) make_shortcut ;;
+  voice) shift; cd "$ROOT"; exec python3 -m clida.voice.install "$@" ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

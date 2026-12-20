@@ -13,6 +13,7 @@ import sys
 import threading
 
 from . import STATE_DIR, storage
+from .voice.protocol import valid_hotkey
 
 SETTINGS_FILE = STATE_DIR / "settings.json"
 SWITCH = ("on", "off")
@@ -53,6 +54,10 @@ FEATURES = {
     "commitPush": {"default": "on", "group": "git"},
     # The connectors tab's renewing and signing in; revoking stays, also while this is off.
     "connectors": {"default": "on", "group": "git"},
+    # Dictating to a chat: a hotkey or the window's button, the host bridge records, whisper.cpp
+    # transcribes on this machine, a preview to check (clida/voice). Smoothing by Claude costs money.
+    "voice": {"default": "off", "group": "chats", "experimental": True},
+    "voiceCleanup": {"default": "off", "group": "chats", "requires": "voice", "experimental": True},
 }
 
 SCHEMA = {
@@ -66,6 +71,21 @@ SCHEMA = {
     # What a compaction's summary is to keep, for the PreCompact hook (precompact.py reads it from
     # this file at each compaction). None: CLIDA's own, in the language set; "": none.
     "compactInstructions": {"text": TEXT_MAX, "default": None},
+    # Voice input (clida/voice): the host bridge's hotkey (None: HOTKEY_DEFAULT); held, toggled, or
+    # tapped and ended by a pause of voiceSilence seconds ("auto"); what happens after it (a preview,
+    # one that sends by itself after a countdown, or sending at once); the language whisper listens
+    # for (auto: German or English), its model, words it should know, the microphone (None: the
+    # system's default).
+    "voiceHotkey": {"text": 40, "default": None, "check": valid_hotkey},
+    "voiceMode": {"choices": ("auto", "hold", "toggle"), "default": "auto"},
+    "voiceSilence": {"choices": ("0.8", "1.2", "2", "3"), "default": "1.2"},
+    "voiceSend": {"choices": ("preview", "countdown", "direct"), "default": "preview"},
+    "voiceLanguage": {"choices": ("auto", "de", "en"), "default": "auto"},
+    "voiceModel": {"choices": ("small", "medium", "turbo"), "default": "small"},  # engine.MODELS
+    "voiceVocabulary": {"text": 500, "default": None},
+    "voiceDevWords": {"choices": ("on", "off"), "default": "on"},  # vocabulary.DEVELOPER before the user's words
+    "voiceOwnSentences": {"text": 2000, "default": None},  # the calibration's sentences of the user's, one a line
+    "voiceMicrophone": {"text": 200, "default": None},
 }
 assert not set(SCHEMA) & set(FEATURES), "a feature must not have the name of another setting"
 SCHEMA.update({key: {"choices": SWITCH, "default": spec["default"]} for key, spec in FEATURES.items()})
@@ -159,5 +179,6 @@ def _valid(key, value) -> bool:
     if spec is None:
         return False
     if "text" in spec:
-        return value is None or (isinstance(value, str) and len(value) <= spec["text"])
+        return value is None or (isinstance(value, str) and len(value) <= spec["text"]
+                                 and spec.get("check", lambda _: True)(value))
     return value in spec["choices"]

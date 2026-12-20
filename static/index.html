@@ -137,16 +137,46 @@
       <h2 id="settings-title" data-i18n="settings">Einstellungen</h2>
       <button type="button" id="settings-close" class="icon-btn" data-i18n-label="close" data-icon="x"></button>
     </div>
-    <div class="settings-tabs" role="tablist">
-      <button type="button" role="tab" data-settings-tab="general" data-i18n="settings.tabGeneral">Allgemein</button>
-      <button type="button" role="tab" data-settings-tab="features" data-i18n="settings.tabFeatures">Funktionen</button>
-      <button type="button" role="tab" data-settings-tab="keys" data-i18n="settings.tabKeys">Tastenkürzel</button>
-      <button type="button" role="tab" data-settings-tab="connectors" data-i18n="settings.tabConnectors">Konnektoren</button>
+    <div class="settings-layout">
+      <nav class="settings-nav" data-i18n-label="settings.navLabel" aria-label="Bereiche der Einstellungen">
+        <input type="search" id="settings-search" class="settings-search" data-i18n-placeholder="settings.search" placeholder="Einstellungen durchsuchen">
+        <div id="settings-nav-list" class="settings-nav-list" role="tablist" aria-orientation="vertical">
+          <button type="button" role="tab" data-settings-tab="general" data-i18n="settings.tabGeneral">Allgemein</button>
+          <div class="settings-nav-sub" data-nav-sub="general"></div>
+          <button type="button" role="tab" data-settings-tab="features" data-i18n="settings.tabFeatures">Funktionen</button>
+          <div class="settings-nav-sub" data-nav-sub="features"></div>
+          <button type="button" role="tab" data-settings-tab="keys" data-i18n="settings.tabKeys">Tastenkürzel</button>
+          <div class="settings-nav-sub" data-nav-sub="keys"></div>
+          <button type="button" role="tab" data-settings-tab="connectors" data-i18n="settings.tabConnectors">Konnektoren</button>
+          <div class="settings-nav-sub" data-nav-sub="connectors"></div>
+        </div>
+      </nav>
+      <div class="settings-main">
+        <div class="settings-main-head">
+          <h3 id="settings-page-title"></h3>
+          <button type="button" id="settings-fold-all" class="btn settings-fold-all" hidden></button>
+        </div>
+        <div id="settings-pages" class="settings-pages">
+          <section class="settings-page" data-page="general">
+            <h3 class="settings-page-title" data-i18n="settings.tabGeneral">Allgemein</h3>
+            <div id="settings-body"></div>
+          </section>
+          <section class="settings-page" data-page="features">
+            <h3 class="settings-page-title" data-i18n="settings.tabFeatures">Funktionen</h3>
+            <div id="features-body" hidden></div>
+          </section>
+          <section class="settings-page" data-page="keys">
+            <h3 class="settings-page-title" data-i18n="settings.tabKeys">Tastenkürzel</h3>
+            <div id="keys-body" hidden></div>
+          </section>
+          <section class="settings-page" data-page="connectors">
+            <h3 class="settings-page-title" data-i18n="settings.tabConnectors">Konnektoren</h3>
+            <div id="connectors-body" hidden></div>
+          </section>
+          <p id="settings-no-hits" class="settings-hint settings-no-hits" data-i18n="list.noMatches" hidden>Keine Treffer</p>
+        </div>
+      </div>
     </div>
-    <div id="settings-body"></div>
-    <div id="features-body" class="keys-body" hidden></div>
-    <div id="keys-body" class="keys-body" hidden></div>
-    <div id="connectors-body" class="keys-body" hidden></div>
     <p id="settings-error" class="error" role="alert"></p>
     <div id="settings-actions" class="dialog-actions">
       <button type="button" id="settings-done" class="btn primary" data-i18n="done">Fertig</button>
