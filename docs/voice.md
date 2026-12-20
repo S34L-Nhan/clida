@@ -16,7 +16,7 @@ If Windows denies the microphone, CLIDA says so: allow it in *Settings › Priva
 
 ## Dictating
 
-- **The hotkey**: Ctrl+Alt+Space by default. It works anywhere in Windows, also when CLIDA is not in front. A single key such as F9 works too (*Settings › Spracheingabe › Tastenkombination*).
+- **The hotkey**: Ctrl+Alt+Space by default. It works anywhere in Windows, also when CLIDA is not in front. A single key such as F9 works too (*Settings › Spracheingabe › Tastenkombination*). A key that types something needs Ctrl, Alt or Win (Shift alone would take every capital letter); Pause cannot be held and is none. A letter is the one printed on the key: Ctrl+Alt+Z on a German keyboard is Z.
 - **The button**: the microphone in a chat's header.
 - **How a recording ends** (*Aufnehmen*):
   - *Antippen, endet bei einer Pause* (tap; the default): press once and speak; it ends when you have been quiet for a moment (*Pause bis zum Ende*, 1.2 s by default). Pressing again ends it at once. Said nothing for 8 s: it ends, with nothing to transcribe.
@@ -32,11 +32,11 @@ The pause is told from the level: speech is what is well above the room's noise,
 
 - *Vorschau* (preview; the default): the text to check and edit; Enter sends it. CLIDA comes to the front for it.
 - *Vorschau, sendet nach 3 s*: the same, but it sends itself after a countdown. Typing in it or a click stops the countdown; Esc discards it.
-- *Sofort senden* (at once): no preview; the text goes to the chat shown, and CLIDA stays where it is. Without a chat open, or when it cannot be sent, the preview comes instead, so nothing is lost.
+- *Sofort senden* (at once): no preview; the text goes to the chat shown when you dictated, and CLIDA stays where it is. Without a chat open, when that chat closed meanwhile, or when it cannot be sent, the preview comes instead, so nothing is lost. Two dictations in a row each wait for their own turn.
 
 With Claude smoothing on, the countdown and sending at once wait for Claude's version (at most 40 s).
 
-The preview names the chat the text goes to: the one shown. In it:
+The preview names the chat the text goes to: the one shown. While its text is on its way (a busy chat may take a while) the field is locked, and a dictation that comes meanwhile opens a preview of its own after. In it:
 
 | Key | Does |
 |---|---|
@@ -63,10 +63,12 @@ Always, on this machine:
 
 - hesitation sounds go: äh, ähm, öhm, hm, mhm; uh, um, erm (*um* only in English: in German it is a word);
 - a word, or two or three, said twice in a row goes once: *ich ich*, *in der in der*;
-- what is said twice on purpose stays: *die Datei, die die Werte hat*, *that that*, *sehr sehr*;
-- tags for noise go (*[BLANK_AUDIO]*, *(Musik)*), and so does what whisper makes up from silence (*Untertitel im Auftrag des ZDF*, *Thanks for watching*).
+- what is said twice on purpose stays: *die Datei, die die Werte hat*, *Können Sie sie löschen?*, *that that*, *sehr sehr*, and numbers (*8 0 8 0*);
+- tags for noise go when they stand alone (*[BLANK_AUDIO]*, *(Musik)*, *\*lacht\**), not an index or a pattern (*array[index]*, *\*.py*);
+- what whisper makes up from silence (*Untertitel im Auftrag des ZDF*, *Thanks for watching*): a dictation that is nothing else is dropped, and the toast shows what was heard; at the end of a longer one, that sentence goes. Speech about subtitles is speech: it counts only when it is all there is;
+- a dictation of only *äh* and the like becomes nothing, and the toast says so.
 
-With the feature *Diktat von Claude glätten* on, Claude (Haiku, `claude -p` without tools) also takes out filler words that may carry meaning (*also*, *halt*, *like*), slips and false starts (keeping the correction in *öffne die … nein, schließ die Datei*), and fixes grammar and punctuation, without adding or rewording anything. The preview shows the text after the rules at once and puts Claude's version in when it comes, unless you edited the text meanwhile. A dictation is mostly an instruction for the chat, which Claude might carry out instead of cleaning it; so its answer is dropped when it is much longer or shorter, holds code that was not dictated, or has many words that were not said. The text after the rules stands then, and the preview says why. Smoothing costs a little for each dictation and sends the text to Anthropic, where it would go next anyway.
+With the feature *Diktat von Claude glätten* on, Claude (Haiku, `claude -p` without tools) also takes out filler words that may carry meaning (*also*, *halt*, *like*), slips and false starts (keeping the correction in *öffne die … nein, schließ die Datei*), and fixes grammar and punctuation, without adding or rewording anything. The preview shows the text after the rules at once and puts Claude's version in when it comes, unless you edited the text meanwhile. A dictation is mostly an instruction for the chat, which Claude might carry out instead of cleaning it; so its answer is dropped when it is much longer or shorter, holds code that was not dictated, leaves out a *nicht*, *kein* or *don't* (unless you took something back: *nein, warte*), turns a question into a statement, or has many words that were not said (rephrased, translated). The text after the rules stands then, and the preview says why. Smoothing costs a little for each dictation and sends the text to Anthropic, where it would go next anyway.
 
 ## Models
 
@@ -101,7 +103,7 @@ The model stays loaded while it is used and goes after 30 minutes without a dict
 - **Language**: whether *Automatisch* told German from English right. German taken for English proposes fixed German (not ticked: English dictation would suffer); short English sentences taken for German, which happens, are only reported.
 - **Model**: each installed model's error rate and time for 6 s of speech; one missing can be fetched from the dialog. A switch is proposed when it is clearly more exact (5 points or more), ticked only when it takes at most 4.5 s.
 
-Errors are counted in words, without case and punctuation, on the text as you would get it (after the rules). The recordings stay in memory for the calibration and are gone when the dialog closes. Comparing large models takes a while: about a minute for `turbo` with eight sentences.
+Errors are counted in words, without case and punctuation, on the text as you would get it (after the rules), on the speech of each recording without the quiet around it, as a dictation is transcribed. A model is proposed only after at least 40 words read: a few sentences say too little. The recordings stay in memory for the calibration and are gone when the dialog closes, when its window is reloaded or closed, or after 15 minutes without use; *Abbrechen* also stops a measuring under way. Comparing large models takes a while: about a minute for `turbo` with eight sentences.
 
 Whisper itself does not learn your voice: that would take hours of recordings and a GPU. What is set is everything around it.
 
@@ -110,7 +112,8 @@ Whisper itself does not learn your voice: that would take hours of recordings an
 - Audio stays on this machine. The bridge sends it to the CLIDA server over localhost; nothing stores it, and it is gone once transcribed.
 - Recognized text goes out only with *Diktat von Claude glätten* on, to Anthropic.
 - The bridge registers its hotkey with Windows and learns of no other key. The microphone is open only while recording: Windows' microphone sign shows when.
-- The bridge has a token of its own (`~/.clida/voice/bridge-token`), which opens its channel to the server and nothing else.
+- The bridge has a token of its own, new with each start of CLIDA and only in memory, which opens its channel to the server and nothing else. Neither side sends it: each proves that it knows it, so the bridge records for nobody but the real server.
+- Claude's smoothing runs apart from your own Claude Code: without your hooks, `CLAUDE.md` and auto-memory.
 
 ## When something does not work
 
@@ -121,7 +124,9 @@ Whisper itself does not learn your voice: that would take hours of recordings an
 | *Die Tastenkombination ist schon belegt* (the icon is amber) | Another program has it: choose another in the settings |
 | *Nur Stille aufgenommen* | The microphone is muted, or another one is the default: choose it in the settings |
 | *Windows verweigert den Zugriff aufs Mikrofon* | Windows' privacy settings, see above |
-| Whisper does not start | `~/.clida/voice/worker.log` says why |
+| Whisper does not start | `~/.clida/voice/worker.log` says why (the calibration's: `worker-calibration.log`) |
+| *Die Spracherkennung ist älter als CLIDA* | CLIDA was updated: `clida voice install` builds the worker again (the bridge is built again by itself when it starts) |
+| *Sah nach Rauschen aus und ist verworfen* | whisper wrote what it makes of noise (a subtitle credit); what it heard is shown. Say it again, closer to the microphone |
 | German comes out as English, cut too early, too quiet | `touch ~/.clida/voice/diag`, restart CLIDA: each dictation then writes a line of figures to `~/.clida/server.log` (length, what was cut, noise and loudest level, how German and English it sounded with the short and the full window), never its text. Remove the file to stop |
 | The bridge's icon stays grey | Its log says why: `%LOCALAPPDATA%\clida\voice-bridge\bridge.log` (connections, hotkey, microphone; never audio or text) |
 
