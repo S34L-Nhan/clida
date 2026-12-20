@@ -71,11 +71,15 @@ SCHEMA = {
     # What a compaction's summary is to keep, for the PreCompact hook (precompact.py reads it from
     # this file at each compaction). None: CLIDA's own, in the language set; "": none.
     "compactInstructions": {"text": TEXT_MAX, "default": None},
-    # Voice input (clida/voice): the host bridge's hotkey (None: HOTKEY_DEFAULT), held or toggled,
-    # the language whisper listens for (auto: German or English), its model, words it should know,
-    # the microphone (None: the system's default).
+    # Voice input (clida/voice): the host bridge's hotkey (None: HOTKEY_DEFAULT); held, toggled, or
+    # tapped and ended by a pause of voiceSilence seconds ("auto"); what happens after it (a preview,
+    # one that sends by itself after a countdown, or sending at once); the language whisper listens
+    # for (auto: German or English), its model, words it should know, the microphone (None: the
+    # system's default).
     "voiceHotkey": {"text": 40, "default": None, "check": valid_hotkey},
-    "voiceMode": {"choices": ("hold", "toggle"), "default": "hold"},
+    "voiceMode": {"choices": ("auto", "hold", "toggle"), "default": "auto"},
+    "voiceSilence": {"choices": ("0.8", "1.2", "2", "3"), "default": "1.2"},
+    "voiceSend": {"choices": ("preview", "countdown", "direct"), "default": "preview"},
     "voiceLanguage": {"choices": ("auto", "de", "en"), "default": "auto"},
     "voiceModel": {"choices": ("small", "medium", "turbo"), "default": "small"},  # engine.MODELS
     "voiceVocabulary": {"text": 500, "default": None},

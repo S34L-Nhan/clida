@@ -111,6 +111,8 @@ def serve_bridge(sock, conn, core):
                 core.bridge_status(msg)
             elif kind == "error":
                 core.bridge_error(msg)
+            elif kind == "device":
+                core.choose_device(msg["device"])
             elif kind == "ping":
                 link.send(P.message("pong"))
             elif kind == "hello":

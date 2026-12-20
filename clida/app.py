@@ -161,7 +161,8 @@ class Desk:
         self.keybindings = Keybindings()
         # Voice input (clida/voice): the core, its whisper.cpp worker, and the host bridge it starts.
         self.voice_engine = Engine(self.settings.snapshot)
-        self.voice = VoiceCore(self.settings.snapshot, self.voice_engine, Cleaner(claude, NO_TOOLS))
+        self.voice = VoiceCore(self.settings.snapshot, self.voice_engine, Cleaner(claude, NO_TOOLS),
+                               store=self._store_voice_setting)
         self.voice_bridge = voice_launch.Launcher(self.settings.snapshot, self.voice.bridge_connected)
         self._status_seq = itertools.count(1)
         self._rewinding = set()  # chats whose files the CLI is putting back now
@@ -1586,6 +1587,13 @@ class Desk:
             notices.append("gitlabOff")
         return {"settings": values, "defaults": defaults, "features": feature_table(), "revision": revision,
                 "notices": notices}
+
+    def _store_voice_setting(self, changes: dict):
+        """A setting the voice bridge chose (the microphone in its menu), stored as if from the window."""
+        try:
+            self.update_settings(changes)
+        except HttpError as e:
+            print(f"clida: voice bridge's choice not stored: {e.message}", file=sys.stderr, flush=True)
 
     def update_settings(self, body: dict) -> dict:
         with self._settings_change:  # before and after of one change, not of two at once

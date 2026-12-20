@@ -11,7 +11,7 @@
 
 #define PROTO_VERSION 1
 #define PROTO_MIN 1
-#define BRIDGE_VERSION "2.0.0"
+#define BRIDGE_VERSION "2.1.0"
 #define AUDIO_RATE 16000
 #define FRAME_BYTES (AUDIO_RATE * 2 / 10) /* 100 ms of s16le mono */
 #define AUDIO_HEADER 8
@@ -77,6 +77,7 @@ void msg_rec_started(sbuf *b, unsigned id);
 void msg_rec_ended(sbuf *b, unsigned id, unsigned long frames, const char *reason);
 void msg_status(sbuf *b, const char *mic, const char *hotkey, const char *const *devices, int count, const char *device);
 void msg_error(sbuf *b, const char *code, const char *message);
+void msg_device(sbuf *b, const char *device); /* the microphone chosen in the menu; "": the default */
 
 /* -- the self-test: the examples of bridge/fixtures/messages.json ----------------------------- */
 

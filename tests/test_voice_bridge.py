@@ -34,8 +34,13 @@ class Client:
         self.sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
         self.file = self.sock.makefile("rb")
         self.status = int(self.file.readline().split()[1])
-        while self.file.readline() not in (b"\r\n", b""):
-            pass
+        length = 0
+        while (line := self.file.readline()) not in (b"\r\n", b""):
+            name, _, value = line.decode().partition(":")
+            if name.strip().lower() == "content-length":
+                length = int(value)
+        if self.status != 101:
+            self.file.read(length)  # read all: a socket closed with unread data ends with a reset
         self.close_code = None
 
     def send(self, payload, opcode=1):
@@ -110,7 +115,7 @@ class Base(unittest.TestCase):
         B.TOKEN_FILE.unlink(missing_ok=True)
         self.desk = Desk("claude")
         self.desk.voice._engine = Engine()
-        self.desk.settings.update({"voice": "on"})
+        self.desk.settings.update({"voice": "on", "voiceMode": "hold"})  # the tests of tapping say so
         self.server = web.make_server(self.desk, TOKEN, "127.0.0.1", 0)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -292,6 +297,30 @@ class Recording(Base):
         while bridge.recv() is not None:
             pass
         self.assertEqual(bridge.close_code, P.CLOSE_PROTOCOL)
+
+    def test_tapped_ends_at_a_pause(self):
+        self.desk.settings.update({"voiceMode": "auto", "voiceSilence": "0.8"})
+        window = self.window()
+        bridge = self.bridge()
+        bridge.send({"type": "hotkey", "state": "down"})
+        bridge.send({"type": "hotkey", "state": "up"})
+        uid, frames = self.speak(bridge, 1.0)  # speech, a second
+        quiet = struct.pack("<1600h", *([3, -3] * 800))
+        for seq in range(frames, frames + 9):
+            bridge.send(P.pack_audio(uid, seq, quiet), opcode=2)
+        self.assertEqual(bridge.until("rec.stop")["id"], uid, "the pause ended it, not the key")
+        bridge.send({"type": "rec.ended", "id": uid, "frames": frames + 9})
+        self.assertEqual(window.until("result")["id"], uid)
+
+    def test_the_bridge_chooses_the_microphone(self):
+        bridge = self.bridge()
+        bridge.send({"type": "device", "device": "Mikrofon (DGM20 USB Microphone)"})
+        config = bridge.until("config")["config"]
+        self.assertEqual(config["device"], "Mikrofon (DGM20 USB Microphone)")
+        self.assertEqual(self.desk.settings.snapshot()["voiceMicrophone"], "Mikrofon (DGM20 USB Microphone)")
+        bridge.send({"type": "device", "device": ""})
+        self.assertEqual(bridge.until("config")["config"]["device"], "")
+        self.assertIsNone(self.desk.settings.snapshot()["voiceMicrophone"], "the default again")
 
     def test_switched_off_sends_the_bridge_away(self):
         bridge = self.bridge()

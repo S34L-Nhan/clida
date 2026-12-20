@@ -8,7 +8,8 @@
  * reaching the server, and from its icon's menu.
  *
  * clida-voice.exe --selftest <messages.json> <result file> checks the parsing and framing against the
- * examples the server's tests use (tests/test_voice_platform.py runs it). */
+ * examples the server's tests use (tests/test_voice_platform.py runs it). --devices <file> writes the
+ * microphones it sees, one a line, and whether Windows denies them. */
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -331,6 +332,33 @@ static void watch(void) {
     }
 }
 
+static void quit(void);
+
+/* The icon's menu: a microphone chosen there goes to the server, which keeps it as the setting and
+ * sends it back as config (when not connected, the choice cannot be kept, so the menu shows none). */
+static void menu(void) {
+    char names[MIC_DEVICES_MAX][128];
+    int count = mic_devices(names, MIC_DEVICES_MAX);
+    char device[256];
+    EnterCriticalSection(&lock);
+    strcpy(device, cfg_device);
+    LeaveCriticalSection(&lock);
+    int current = -1;
+    for (int i = 0; i < count && current < 0; i++)
+        if (mic_matches(names[i], device)) current = i;
+    int chosen = tray_menu(window, T(L"Beenden", L"Quit"), T(L"Mikrofon", L"Microphone"),
+                           T(L"Standard von Windows", L"Windows default"), names, link_up() ? count : 0, current);
+    if (chosen == ID_QUIT) {
+        quit();
+    } else if (chosen >= ID_MIC && chosen <= ID_MIC + count && link_up()) {
+        sbuf b;
+        sb_init(&b);
+        msg_device(&b, chosen == ID_MIC ? "" : names[chosen - ID_MIC - 1]);
+        send_json(&b);
+        log_line("microphone chosen in the menu: %d", chosen - ID_MIC);
+    }
+}
+
 static void quit(void) {
     link_stop();
     drop_recording();
@@ -359,10 +387,7 @@ static LRESULT CALLBACK proc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_APP_TRAY:
-            if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU) tray_menu(w, T(L"Beenden", L"Quit"));
-            return 0;
-        case WM_COMMAND:
-            if (LOWORD(wp) == ID_QUIT) quit();
+            if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == WM_LBUTTONUP) menu();
             return 0;
         case WM_APP_CONFIG:
             apply_config();
@@ -439,6 +464,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command, int s
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv && argc >= 4 && wcscmp(argv[1], L"--selftest") == 0) return selftest(argv[2], argv[3]);
+    if (argv && argc >= 3 && wcscmp(argv[1], L"--devices") == 0) {
+        char names[MIC_DEVICES_MAX][128];
+        int count = mic_devices(names, MIC_DEVICES_MAX);
+        FILE *out = _wfopen(argv[2], L"wb");
+        if (!out) return 2;
+        for (int i = 0; i < count; i++) fprintf(out, "%s\n", names[i]);
+        fprintf(out, mic_denied() ? "(denied)\n" : "(allowed)\n");
+        fclose(out);
+        return 0;
+    }
 
     wchar_t url[512], token[256];
     if (!GetEnvironmentVariableW(L"CLIDA_BRIDGE_URL", url, 512) || !GetEnvironmentVariableW(L"CLIDA_BRIDGE_TOKEN", token, 256))

@@ -30,6 +30,7 @@ Text frames hold JSON objects with a `type`. A field the receiver does not know 
 | `rec.ended` | `id`, `frames` (how many audio frames were sent), `reason` (`stopped`, `max_length`, `error`) | After `rec.stop`, once the last frame is out; or on its own (`max_length`, `error`) |
 | `status` | `mic` (`ok`, `denied`, `missing`, `error`), `hotkey` (`registered`, `taken`, `invalid`), `devices` (names), `device` | After `welcome` and every `config`, and when something changes |
 | `error` | `code`, `message` | A command failed: `mic_denied`, `mic_missing`, `mic_error`, … |
+| `device` | `device` (a name from `devices`, or `""` for the system's default) | The user chose a microphone in the bridge's own menu. The server keeps it as the setting and sends `config` back; until then the bridge goes on with the one it has |
 | `ping` / `pong` | | Every 15 s / in answer to `ping` |
 
 ### Server → bridge

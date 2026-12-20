@@ -1,8 +1,9 @@
 """What happens between a key and a text, the same for every host bridge.
 
 A bridge only reports its hotkey and records on command. The core decides when a recording starts
-and ends (held or toggled, by the hotkey or the window's button), gathers the audio, keeps the
-limits, and hands the recording to the engine and the cleanup. Windows follow along through events:
+and ends (by the hotkey or the window's button: held, toggled, or tapped once and ended by a pause,
+see Endpointer), gathers the audio, keeps the limits, and hands the recording to the engine and the
+cleanup. Windows follow along through events:
 
     state    phase (idle, recording, stopping, processing), the bridge, the hotkey, the engine
     level    how loud the last audio frame was (dBFS), a few times a second while recording
@@ -32,6 +33,7 @@ START_WAIT = 3.0  # seconds for the bridge to confirm a start
 STOP_WAIT = 3.0  # seconds for the bridge to send the rest after a stop
 SILENT_DBFS = -50.0  # no frame louder than this: only silence, not worth transcribing
 LEVEL_EVERY = 0.08  # seconds between level events
+NO_SPEECH = 8.0  # tapped ("auto"), and nothing said for this long: it ends, nothing to transcribe
 
 MESSAGES = {
     "no_bridge": ("Die Voice-Bridge ist nicht verbunden.", "The voice bridge is not connected."),
@@ -79,9 +81,48 @@ def level_dbfs(pcm: bytes) -> float:
     return round(max(-120.0, 20 * math.log10(rms / 32768)) if rms else -120.0, 1)
 
 
+class Endpointer:
+    """When a speaker has finished: speech heard, then a pause of `silence` seconds. Speech is a level
+    well above the noise floor, which follows the quietest frames down at once and creeps up slowly
+    (so a loud room does not count as speaking for long). Frames come every 100 ms or so."""
+
+    FLOOR_START_MAX = -45.0  # the first frame may be speech already: the floor starts no higher
+    MARGIN = 12.0  # dB above the floor that count as speech
+    SPEECH_MIN = -55.0  # never quieter than this, however quiet the room
+    FLOOR_RISE = 3.0  # dB a second the floor creeps up
+    SPEECH_LENGTH = 0.2  # seconds above the threshold, in a row, that are speech (not a click)
+
+    def __init__(self, silence: float):
+        self.silence = silence
+        self.floor = None
+        self.loud = 0.0
+        self.quiet = 0.0
+        self.heard = False
+
+    def feed(self, db: float, seconds: float) -> bool:
+        """Take a frame; True once the speaker has finished."""
+        if self.floor is None:
+            self.floor = min(db, self.FLOOR_START_MAX)
+        elif db < self.floor:
+            self.floor = db
+        else:
+            self.floor = min(db, self.floor + self.FLOOR_RISE * seconds)
+        if db >= max(self.floor + self.MARGIN, self.SPEECH_MIN):
+            self.loud += seconds
+            self.quiet = 0.0
+            if self.loud >= self.SPEECH_LENGTH - 1e-9:
+                self.heard = True
+        else:
+            self.loud = 0.0
+            if self.heard:
+                self.quiet += seconds
+        return self.heard and self.quiet >= self.silence - 1e-9
+
+
 class Utterance:
-    def __init__(self, uid: int, source: str, now: float, limit: int):
+    def __init__(self, uid: int, source: str, now: float, limit: int, endpoint: Endpointer = None):
         self.id, self.source, self.began, self.limit = uid, source, now, limit
+        self.endpoint = endpoint  # tapped: ends by itself at a pause
         self.pcm = bytearray()
         self.next_seq = 0
         self.confirmed = False  # the bridge said rec.started
@@ -97,10 +138,12 @@ class VoiceCore:
     """settings: returns the settings' values (Settings.snapshot). engine: transcribe(pcm, language,
     prompt) -> {"text", "language"}, status() -> dict, warm(). cleaner: rules(text, language) -> str,
     hallucination(text) -> bool, claude(text, language) -> str. spawn runs the processing of a
-    recording (a thread; tests run it at once)."""
+    recording (a thread; tests run it at once). store(changes) saves settings the bridge chose (its
+    microphone menu)."""
 
-    def __init__(self, settings, engine, cleaner, clock=time.monotonic, spawn=None):
+    def __init__(self, settings, engine, cleaner, clock=time.monotonic, spawn=None, store=None):
         self._settings = settings
+        self._store = store
         self._engine = engine
         self._cleaner = cleaner
         self._clock = clock
@@ -145,8 +188,9 @@ class VoiceCore:
             engine = {"installed": False}
         return P.message("state", enabled=effective(values, "voice"), phase=self._phase,
                          source=self._utt.source if self._utt else None, bridge=bridge,
-                         hotkey=values.get("voiceHotkey") or P.HOTKEY_DEFAULT, mode=values.get("voiceMode", "hold"),
-                         smoothing=effective(values, "voiceCleanup"), engine=engine)
+                         hotkey=values.get("voiceHotkey") or P.HOTKEY_DEFAULT, mode=values.get("voiceMode", "auto"),
+                         send=values.get("voiceSend", "preview"), smoothing=effective(values, "voiceCleanup"),
+                         engine=engine)
 
     # -- the windows ------------------------------------------------------------------------
 
@@ -223,6 +267,12 @@ class VoiceCore:
     def hotkey(self, state: str):
         self._key("hotkey", state)
 
+    def choose_device(self, name: str):
+        """The microphone chosen in the bridge's menu ("": Windows' default): stored as the setting,
+        which sends the bridge its config again."""
+        if self._store is not None and self.enabled():
+            self._store({"voiceMicrophone": name or None})
+
     def rec_started(self, uid: int):
         with self._lock:
             if self._utt and self._utt.id == uid:
@@ -250,6 +300,10 @@ class VoiceCore:
             if len(pcm) >= room and self._phase == "recording":
                 self._event(P.message("notice", code="too_long"))
                 self._stop()
+            elif utt.endpoint is not None and self._phase == "recording":
+                finished = utt.endpoint.feed(level, len(pcm) / P.BYTES_PER_SECOND)
+                if finished or (not utt.endpoint.heard and utt.seconds >= NO_SPEECH):
+                    self._stop()  # a pause after speech; or no speech at all
         self._flush()
 
     def rec_ended(self, uid: int, frames: int, reason: str = ""):
@@ -309,24 +363,30 @@ class VoiceCore:
         with self._lock:
             if not self.enabled():
                 return
-            toggle = self._settings().get("voiceMode") == "toggle"
+            mode = self._settings().get("voiceMode", "auto")
             if state == "down":
                 if self._phase == "idle":
-                    self._start(source)
-                elif self._phase == "recording" and toggle:
-                    self._stop()
+                    self._start(source, mode)
+                elif self._phase == "recording" and mode != "hold":
+                    self._stop()  # toggled off, or tapped again before the pause
                 elif self._phase == "processing":
                     self._event(P.message("notice", code="busy"))
-            elif not toggle and self._phase == "recording" and self._utt.source == source:
+            elif mode == "hold" and self._phase == "recording" and self._utt.source == source:
                 self._stop()
         self._flush()
 
-    def _start(self, source: str):
+    def _start(self, source: str, mode: str):
         if self._link is None:
             self._error("no_bridge")
             return
         uid = next(self._ids) % P.ID_MAX + 1  # 1 to 65535, then again
-        self._utt = Utterance(uid, source, self._clock(), MAX_SECONDS * P.BYTES_PER_SECOND)
+        endpoint = None
+        if mode == "auto":
+            try:
+                endpoint = Endpointer(float(self._settings().get("voiceSilence") or 1.2))
+            except ValueError:
+                endpoint = Endpointer(1.2)
+        self._utt = Utterance(uid, source, self._clock(), MAX_SECONDS * P.BYTES_PER_SECOND, endpoint)
         self._phase = "recording"
         self._to_bridge(P.message("rec.start", id=uid))
         self._outbox.append(("warm",))  # the model loads while the user speaks
@@ -401,6 +461,8 @@ class VoiceCore:
             self._flush()
 
     def _transcribe(self, utt: Utterance):
+        if utt.endpoint is not None and not utt.endpoint.heard:
+            return self._tell(P.message("notice", code="nothing_heard"))  # tapped, and nothing said
         if utt.seconds < MIN_SECONDS:
             return self._tell(P.message("notice", code="too_short"))
         if utt.loudest < SILENT_DBFS:
@@ -427,7 +489,7 @@ class VoiceCore:
             self._event(P.message("result", id=utt.id, raw=raw, text=text, language=language,
                                   seconds=round(utt.seconds, 1), pending=smooth))
             self._event(self._state())
-            if utt.source == "hotkey":
+            if utt.source == "hotkey" and values.get("voiceSend", "preview") != "direct":
                 self._to_bridge(P.message("focus"))  # the preview waits in CLIDA's window: bring it up
         self._flush()
         if not smooth:

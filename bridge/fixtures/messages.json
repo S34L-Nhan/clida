@@ -28,6 +28,8 @@
       {"type": "rec.ended", "id": 7, "frames": 12, "reason": "stopped"},
       {"type": "status", "mic": "ok", "hotkey": "registered", "devices": ["Mikrofon (Realtek(R) Audio)"], "device": ""},
       {"type": "error", "code": "mic_denied", "message": "access denied"},
+      {"type": "device", "device": "Mikrofon (AMD Streaming Audio Device)"},
+      {"type": "device", "device": ""},
       {"type": "ping"},
       {"type": "pong"}
     ],
@@ -44,7 +46,8 @@
       {"type": "status", "devices": "one"},
       {"type": "status", "mic": "maybe"},
       {"type": "Hello", "protocol": 1, "min": 1, "os": "x", "version": "1"},
-      {"type": "error", "code": 5}
+      {"type": "error", "code": 5},
+      {"type": "device"}
     ]
   },
   "from_server": [

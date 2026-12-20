@@ -50,10 +50,12 @@ What does something on its own, without a click, that costs money, sends data ou
 Shown while the feature *Spracheingabe* is on; see [Voice input](voice.md).
 
 - **Tastenkombination** (key combination): the global hotkey, Ctrl+Alt+Space by default. Click the field and press the new one; letters, digits and space need a modifier, F-keys do not.
-- **Aufnehmen** (record): *Solange gehalten* (while held) or *Umschalten* (toggle).
+- **Aufnehmen** (record): *Antippen, endet bei einer Pause* (tap, ends at a pause; the default), *Solange gehalten* (while held) or *Umschalten* (toggle).
+- **Pause bis zum Ende** (pause until the end): how long it must be quiet before a tapped recording ends: 0.8, 1.2 (default), 2 or 3 s.
+- **Nach dem Diktat** (after dictating): *Vorschau* (preview, Enter sends; the default), *Vorschau, sendet nach 3 s* (a countdown that typing or a click stops), or *Sofort senden* (no preview, CLIDA stays in the background).
 - **Sprache** (language): *Automatisch* (German or English, picked for each dictation), German or English.
 - **Modell** (model): `small`, `medium` or `turbo`; one not installed yet says so, with the command that fetches it.
-- **Mikrofon** (microphone): Windows' default, or one of the microphones the bridge reports.
+- **Mikrofon** (microphone): Windows' default, or one of the microphones the bridge reports. Also on a right-click on a chat's microphone button, and in the bridge's icon menu.
 - **Wörter, die Whisper kennen soll** (words whisper should know): names and terms it should spell right.
 
 ## Where settings are kept

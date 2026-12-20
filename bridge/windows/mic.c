@@ -2,10 +2,20 @@
  * A thread waits on the driver's event and hands every filled buffer on, in the order filled. */
 
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include <windows.h>
 #include <mmsystem.h>
+#include <initguid.h> /* defines the GUIDs below in this file */
+#include <mmdeviceapi.h>
+#include <functiondiscoverykeys_devpkey.h>
 
+#include <stdlib.h>
 #include <string.h>
+
+#ifndef DRV_QUERYFUNCTIONINSTANCEID
+#define DRV_QUERYFUNCTIONINSTANCEID (DRV_RESERVED + 17)
+#define DRV_QUERYFUNCTIONINSTANCEIDSIZE (DRV_RESERVED + 18)
+#endif
 
 #include "mic.h"
 #include "protocol.h"
@@ -30,16 +40,55 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
     return TRUE;
 }
 
+/* The device's whole name, as Windows' sound settings show it: waveIn cuts its own at 31
+ * characters. From the waveIn device to its endpoint, and the endpoint's friendly name. */
+static int friendly_name(UINT index, char *out, int size) {
+    ULONG bytes = 0;
+    if (waveInMessage((HWAVEIN)(UINT_PTR)index, DRV_QUERYFUNCTIONINSTANCEIDSIZE, (DWORD_PTR)&bytes, 0) != MMSYSERR_NOERROR ||
+        bytes < sizeof(wchar_t) || bytes > 4096)
+        return 0;
+    wchar_t *id = calloc(1, bytes + sizeof(wchar_t));
+    if (!id) return 0;
+    int ok = 0;
+    if (waveInMessage((HWAVEIN)(UINT_PTR)index, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)id, bytes) == MMSYSERR_NOERROR) {
+        HRESULT init = CoInitializeEx(NULL, COINIT_MULTITHREADED); /* or the thread has COM already */
+        IMMDeviceEnumerator *devices = NULL;
+        IMMDevice *device = NULL;
+        IPropertyStore *store = NULL;
+        PROPVARIANT value;
+        PropVariantInit(&value);
+        if (SUCCEEDED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&devices)) &&
+            SUCCEEDED(IMMDeviceEnumerator_GetDevice(devices, id, &device)) &&
+            SUCCEEDED(IMMDevice_OpenPropertyStore(device, STGM_READ, &store)) &&
+            SUCCEEDED(IPropertyStore_GetValue(store, &PKEY_Device_FriendlyName, &value)) && value.vt == VT_LPWSTR &&
+            value.pwszVal)
+            ok = WideCharToMultiByte(CP_UTF8, 0, value.pwszVal, -1, out, size, NULL, NULL) > 0;
+        PropVariantClear(&value);
+        if (store) IPropertyStore_Release(store);
+        if (device) IMMDevice_Release(device);
+        if (devices) IMMDeviceEnumerator_Release(devices);
+        if (SUCCEEDED(init)) CoUninitialize();
+    }
+    free(id);
+    return ok;
+}
+
 int mic_devices(char names[][128], int max) {
     UINT count = waveInGetNumDevs();
     int n = 0;
     for (UINT i = 0; i < count && n < max; i++) {
         WAVEINCAPSW caps;
         if (waveInGetDevCapsW(i, &caps, sizeof caps) != MMSYSERR_NOERROR) continue;
-        if (!WideCharToMultiByte(CP_UTF8, 0, caps.szPname, -1, names[n], 128, NULL, NULL)) continue;
+        if (!friendly_name(i, names[n], 128) && !WideCharToMultiByte(CP_UTF8, 0, caps.szPname, -1, names[n], 128, NULL, NULL))
+            continue;
         n++;
     }
     return n;
+}
+
+int mic_matches(const char *name, const char *device) {
+    /* A name chosen before may be waveIn's cut one: either may hold the other. */
+    return device && *device && (strstr(name, device) || strstr(device, name));
 }
 
 static int denied_in(HKEY root, const wchar_t *path) {
@@ -130,13 +179,10 @@ const char *mic_start(const char *device, mic_data data, void *user) {
         goto out;
     }
     UINT id = WAVE_MAPPER;
-    if (device && *device) {
-        for (int i = 0; i < count; i++) {
-            /* Names are cut at 31 characters: either may hold the other. */
-            if (strstr(names[i], device) || strstr(device, names[i])) {
-                id = (UINT)i;
-                break;
-            }
+    for (int i = 0; i < count; i++) {
+        if (mic_matches(names[i], device)) {
+            id = (UINT)i;
+            break;
         }
     }
     WAVEFORMATEX format;

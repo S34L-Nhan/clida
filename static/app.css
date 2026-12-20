@@ -1420,3 +1420,23 @@ button.day-chat-title:hover { color: var(--accent); text-decoration: underline; 
   cursor: pointer;
 }
 .settings-hotkey:focus { outline: none; border-color: var(--accent); }
+
+.voice-mic { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-mics {
+  position: fixed;
+  z-index: 20;
+  min-width: 240px;
+  max-width: 380px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.voice-mics[hidden] { display: none; }
+.voice-mics-head { padding: 6px 10px 4px; color: var(--muted); font-size: 12px; }
+.voice-mics-none { padding: 6px 10px; color: var(--muted); }
+.voice-mics-item { display: block; width: 100%; padding: 6px 10px 6px 26px; border: none; border-radius: 6px; background: transparent; color: var(--text); text-align: left; cursor: pointer; position: relative; }
+.voice-mics-item:hover { background: var(--hover); }
+.voice-mics-item.on::before { content: "✓"; position: absolute; left: 9px; color: var(--accent); }

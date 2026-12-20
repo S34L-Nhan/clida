@@ -46,6 +46,7 @@ FROM_BRIDGE = {
     "status": {"mic": (("ok", "denied", "missing", "error"), False), "hotkey": (("registered", "taken", "invalid"), False),
                "devices": (list, False), "device": (str, False)},
     "error": {"code": (str, True), "message": (str, False)},
+    "device": {"device": (str, True)},  # the microphone chosen in the bridge's menu ("": the default)
     "ping": {},
     "pong": {},
 }

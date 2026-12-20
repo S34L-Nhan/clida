@@ -114,17 +114,30 @@ void tray_tell(const wchar_t *text) {
     Shell_NotifyIconW(NIM_MODIFY, &data);
 }
 
-void tray_menu(HWND window, const wchar_t *quit) {
+int tray_menu(HWND window, const wchar_t *quit, const wchar_t *microphone, const wchar_t *standard,
+              char names[][128], int count, int current) {
     HMENU menu = CreatePopupMenu();
+    HMENU mics = CreatePopupMenu();
+    AppendMenuW(mics, MF_STRING | (current < 0 ? MF_CHECKED : 0), ID_MIC, standard);
+    AppendMenuW(mics, MF_SEPARATOR, 0, NULL);
+    for (int i = 0; i < count; i++) {
+        wchar_t name[128];
+        if (!MultiByteToWideChar(CP_UTF8, 0, names[i], -1, name, 128)) continue;
+        AppendMenuW(mics, MF_STRING | (i == current ? MF_CHECKED : 0), ID_MIC + 1 + i, name);
+    }
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status[0] ? status : L"CLIDA");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)mics, microphone);
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, ID_QUIT, quit);
     POINT at;
     GetCursorPos(&at);
     SetForegroundWindow(window); /* else the menu does not close when clicked beside it */
-    TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, at.x, at.y, 0, window, NULL);
+    int chosen = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0,
+                                window, NULL);
     PostMessageW(window, WM_NULL, 0, 0);
-    DestroyMenu(menu);
+    DestroyMenu(menu); /* and the submenu with it */
+    return chosen;
 }
 
 static BOOL CALLBACK find(HWND window, LPARAM found) {

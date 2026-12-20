@@ -9,8 +9,10 @@
 
 typedef void (*mic_data)(const unsigned char *pcm, size_t len, void *user);
 
-/* The microphones Windows knows (UTF-8, cut at 31 characters by waveIn); how many. */
+/* The microphones Windows knows, by their whole names (UTF-8), in waveIn's order; how many. */
 int mic_devices(char names[][128], int max);
+/* Whether the microphone called name is the one the setting device names ("": none is). */
+int mic_matches(const char *name, const char *device);
 /* Whether the privacy settings deny desktop apps the microphone. */
 int mic_denied(void);
 /* Start recording from the device whose name contains device ("": Windows' default). NULL, or the

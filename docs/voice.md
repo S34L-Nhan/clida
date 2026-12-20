@@ -2,7 +2,7 @@
 
 [← README](../README.md) · [Features](features.md) · [Settings](settings.md) · [Bridges](../bridge/README.md) · **Voice input**
 
-Dictate to a chat instead of typing: hold a key combination (or a chat's microphone button), speak, let go. whisper.cpp turns the speech into text on this machine, rules take out *äh* and words said twice, Claude smooths the rest if you want, and a preview shows the text to check and edit. Enter sends it to the chat.
+Dictate to a chat instead of typing: tap a key combination (or a chat's microphone button), speak, pause. whisper.cpp turns the speech into text on this machine, rules take out *äh* and words said twice, Claude smooths the rest if you want, and a preview shows the text to check and edit. Enter sends it to the chat.
 
 Off by default, and experimental. Windows (CLIDA on WSL) only, so far.
 
@@ -16,10 +16,25 @@ If Windows denies the microphone, CLIDA says so: allow it in *Settings › Priva
 
 ## Dictating
 
-- **The hotkey**: Ctrl+Alt+Space by default, held while you speak. It works anywhere in Windows, also when CLIDA is not in front; CLIDA comes to the front when the text is ready.
-- **The button**: the microphone in a chat's header, held while you speak.
-- **Toggle** instead of hold (*Settings › Spracheingabe › Aufnehmen*): press once to begin, once more to end.
-- While recording, a pill at the bottom of the chat shows the level and the time; **Esc** drops the recording. A recording ends by itself after 2 minutes.
+- **The hotkey**: Ctrl+Alt+Space by default. It works anywhere in Windows, also when CLIDA is not in front. A single key such as F9 works too (*Settings › Spracheingabe › Tastenkombination*).
+- **The button**: the microphone in a chat's header.
+- **How a recording ends** (*Aufnehmen*):
+  - *Antippen, endet bei einer Pause* (tap; the default): press once and speak; it ends when you have been quiet for a moment (*Pause bis zum Ende*, 1.2 s by default). Pressing again ends it at once. Said nothing for 8 s: it ends, with nothing to transcribe.
+  - *Solange gehalten* (while held): records as long as the key or the button is down.
+  - *Umschalten* (toggle): press once to begin, once more to end.
+- While recording, a pill at the bottom of the chat shows the level, the time and the microphone; **Esc** drops the recording. A recording ends by itself after 2 minutes.
+
+The pause is told from the level: speech is what is well above the room's noise, which the recording follows as it goes. A steady noise (a fan) is not speech; a loud room may end a recording later or need pressing again.
+
+### After dictating
+
+*Nach dem Diktat*:
+
+- *Vorschau* (preview; the default): the text to check and edit; Enter sends it. CLIDA comes to the front for it.
+- *Vorschau, sendet nach 3 s*: the same, but it sends itself after a countdown. Typing in it or a click stops the countdown; Esc discards it.
+- *Sofort senden* (at once): no preview; the text goes to the chat shown, and CLIDA stays where it is. Without a chat open, or when it cannot be sent, the preview comes instead, so nothing is lost.
+
+With Claude smoothing on, the countdown and sending at once wait for Claude's version (at most 40 s).
 
 The preview names the chat the text goes to: the one shown. In it:
 
@@ -30,7 +45,17 @@ The preview names the chat the text goes to: the one shown. In it:
 | Ctrl+Enter | Put the text into the CLI's prompt without sending it |
 | Esc | Discard it |
 
-*Weiter diktieren* (the microphone in the preview, held) adds another piece to the text. *Wie erkannt* shows what whisper heard before any cleaning.
+*Weiter diktieren* (the microphone in the preview) adds another piece to the text. *Wie erkannt* shows what whisper heard before any cleaning.
+
+### The microphone
+
+Windows' default microphone unless you choose one. Three places do it, and all three keep the same setting:
+
+- a right-click on a chat's microphone button;
+- the bridge's icon in the notification area (a click), *Mikrofon*;
+- *Settings › Spracheingabe › Mikrofon*.
+
+The names are those of Windows' sound settings; the pill while recording shows which one is used.
 
 ## Cleaning
 

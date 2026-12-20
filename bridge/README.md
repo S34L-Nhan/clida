@@ -20,8 +20,8 @@ C11 and the Win32 API only: no runtime to install, no third-party code. `clida v
 |---|---|
 | `main.c` | Entry point (one instance at a time), the bridge's logic between server, hotkey and microphone, and `--selftest` |
 | `link.c` | The WebSocket over WinHTTP (no proxy: localhost must not go through a company proxy; at most a few seconds for the upgrade, since WSL's relay may take a connection to a port it does not know yet and never answer): hello, pings, connecting again, giving up |
-| `mic.c` | `waveIn` at 16 kHz, 16 bits, mono, buffers of 100 ms, open only while recording; the privacy setting checked first |
-| `tray.c` | The notification area icon, drawn in code (grey: not connected, green: ready, red: recording, amber: a problem), its menu, and bringing CLIDA's window to the front |
+| `mic.c` | `waveIn` at 16 kHz, 16 bits, mono, buffers of 100 ms, open only while recording; the privacy setting checked first; the microphones' whole names from the endpoint behind each waveIn device (waveIn's own stop at 31 characters) |
+| `tray.c` | The notification area icon, drawn in code (grey: not connected, green: ready, red: recording, amber: a problem), its menu (the microphones to choose from, quit), and bringing CLIDA's window to the front |
 | `json.c` | A small JSON reader and writer, bounds-checked |
 | `protocol.c` | Messages, audio frames, the hotkey's rules (the same as `clida/voice/protocol.py`), the self-test |
 
@@ -31,7 +31,7 @@ It keeps a log next to itself, `bridge.log` (new at each start, at most 256 KB):
 
 The server starts the bridge with `Start-Process`, the URL and token in its environment by way of `WSLENV`. It ends on the server's `bye`, when the server refuses it, when another bridge takes over, after ten minutes without reaching the server, or from its icon's menu.
 
-`clida voice install` builds it; `clida-voice.exe --selftest <path to messages.json> <result file>` checks it against the examples, and `tests/test_voice_platform.py` runs that and a session with a real server.
+`clida voice install` builds it; `clida-voice.exe --selftest <path to messages.json> <result file>` checks it against the examples, and `tests/test_voice_platform.py` runs that and a session with a real server. `clida-voice.exe --devices <file>` writes the microphones it sees, also while another bridge runs.
 
 ## Adding a bridge
 

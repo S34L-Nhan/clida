@@ -4126,8 +4126,8 @@ const AUTO_COMPACT = ['auto', '100000', '150000', '200000', '300000', '500000', 
 const defaultInstructions = () => state.settingsDefaults?.compactInstructions || '';
 
 // Voice input's settings, as the server holds them (null: the default).
-const voiceSettings = { voiceHotkey: null, voiceMode: 'hold', voiceLanguage: 'auto', voiceModel: 'small',
-  voiceMicrophone: null, voiceVocabulary: null };
+const voiceSettings = { voiceHotkey: null, voiceMode: 'auto', voiceSilence: '1.2', voiceSend: 'preview',
+  voiceLanguage: 'auto', voiceModel: 'small', voiceMicrophone: null, voiceVocabulary: null };
 const voiceItem = (key, rest) => ({ key, label: `settings.${key}`, hint: `settings.${key}Hint`,
   value: () => voiceSettings[key], apply: (value) => { voiceSettings[key] = value; }, ...rest });
 
@@ -4164,7 +4164,10 @@ const SETTINGS = [
     cls: 'f-voice',
     items: [
       voiceItem('voiceHotkey', { kind: 'hotkey', value: () => voiceSettings.voiceHotkey ?? 'ctrl+alt+space' }),
-      voiceItem('voiceMode', { choices: () => ['hold', 'toggle'].map((mode) => [mode, t(`voice.mode.${mode}`)]) }),
+      voiceItem('voiceMode', { choices: () => ['auto', 'hold', 'toggle'].map((mode) => [mode, t(`voice.mode.${mode}`)]) }),
+      voiceItem('voiceSilence', { choices: () => ['0.8', '1.2', '2', '3'].map((s) => [s, t('voice.silence', { s: s.replace('.', language() === 'de' ? ',' : '.') })]),
+        note: () => (voiceSettings.voiceMode === 'auto' ? null : t('voice.silenceOnlyAuto')) }),
+      voiceItem('voiceSend', { choices: () => ['preview', 'countdown', 'direct'].map((how) => [how, t(`voice.sendHow.${how}`)]) }),
       voiceItem('voiceLanguage', { choices: () => ['auto', 'de', 'en'].map((lang) => [lang, t(`voice.lang.${lang}`)]) }),
       voiceItem('voiceModel', {
         choices: () => ['small', 'medium', 'turbo'].map((model) => [model, t(`voice.model.${model}`)]),

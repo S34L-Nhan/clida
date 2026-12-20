@@ -8,6 +8,7 @@
 
 #define WM_APP_TRAY (WM_APP + 1)
 #define ID_QUIT 1001
+#define ID_MIC 1100 /* + 0: Windows' default; + 1 + n: the microphone n */
 
 typedef enum { TRAY_OFFLINE, TRAY_READY, TRAY_RECORDING, TRAY_PROBLEM } tray_state;
 
@@ -15,7 +16,9 @@ void tray_add(HWND window);
 void tray_remove(void);
 void tray_show(tray_state state, const wchar_t *text);
 void tray_tell(const wchar_t *text);
-void tray_menu(HWND window, const wchar_t *quit);
+/* The icon's menu: the state, the microphones (current one ticked), quit. Returns the command chosen, 0 for none. */
+int tray_menu(HWND window, const wchar_t *quit, const wchar_t *microphone, const wchar_t *standard,
+              char names[][128], int count, int current);
 /* CLIDA's window: an Edge or Chrome app window titled "CLIDA" or "(n) CLIDA". 0 if none. */
 int tray_focus_clida(void);
 

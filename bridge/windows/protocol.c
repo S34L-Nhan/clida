@@ -220,6 +220,13 @@ void msg_status(sbuf *b, const char *mic, const char *hotkey, const char *const 
     sb_raw(b, "}");
 }
 
+void msg_device(sbuf *b, const char *device) {
+    head(b, "device");
+    sb_raw(b, ",\"device\":");
+    sb_str(b, device);
+    sb_raw(b, "}");
+}
+
 void msg_error(sbuf *b, const char *code, const char *message) {
     head(b, "error");
     sb_raw(b, ",\"code\":");
@@ -339,6 +346,13 @@ int selftest_run(const char *fixtures, size_t len, sbuf *log) {
     failed += check(log, list && list->type == J_ARR && list->count == 2 && strcmp(json_str(&list->items[1]), devices[1]) == 0,
                     "status lists the microphones", NULL);
     json_free(status);
+    sb_free(&out);
+    msg_device(&out, devices[1]);
+    jdoc *device = json_parse(out.data, out.len);
+    failed += check(log, device && strcmp(json_str(json_get(json_root(device), "type")), "device") == 0 &&
+                             strcmp(json_str(json_get(json_root(device), "device")), devices[1]) == 0,
+                    "the chosen microphone is JSON", NULL);
+    json_free(device);
     sb_free(&out);
     /* Text that is no message. */
     server_msg msg;

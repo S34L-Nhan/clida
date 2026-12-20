@@ -26,7 +26,7 @@ SOURCES = ROOT / "bridge" / "windows"
 EXE = "clida-voice.exe"
 CC = "x86_64-w64-mingw32-gcc"  # Debian and Ubuntu: apt install mingw-w64
 CFLAGS = ("-std=c11", "-O2", "-Wall", "-Wextra", "-municode", "-mwindows", "-static", "-s")
-LIBS = ("-lwinhttp", "-lwinmm", "-lshell32", "-lgdi32", "-luser32", "-ladvapi32", "-lm")
+LIBS = ("-lwinhttp", "-lwinmm", "-lshell32", "-lgdi32", "-luser32", "-ladvapi32", "-lole32", "-lm")
 RETRY = 20  # seconds between two starts, so a bridge that cannot connect is not started again and again
 
 

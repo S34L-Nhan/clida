@@ -77,10 +77,12 @@ class Clock:
 class Base(unittest.TestCase):
     def setUp(self):
         self.values = {"voice": "on", "voiceCleanup": "off", "voiceMode": "hold", "voiceHotkey": None,
-                       "voiceLanguage": "auto", "voiceVocabulary": "CLIDA", "voiceMicrophone": None}
+                       "voiceLanguage": "auto", "voiceVocabulary": "CLIDA", "voiceMicrophone": None,
+                       "voiceSilence": "1.2", "voiceSend": "preview"}
         self.engine, self.cleaner, self.clock = Engine(), Cleaner(), Clock()
+        self.stored = []
         self.core = C.VoiceCore(lambda: self.values, self.engine, self.cleaner, clock=self.clock,
-                                spawn=lambda fn, *args: fn(*args))
+                                spawn=lambda fn, *args: fn(*args), store=self.stored.append)
         self.events = []
         self.core.subscribe(self.events.append)
         self.link = Link()
@@ -365,6 +367,120 @@ class Processing(Base):
         stop()
         self.record(1.0)
         self.assertEqual(len(later), 1)
+
+
+QUIET = tone(0.1, 10)  # about -73 dBFS: a quiet room
+SPEECH = tone(0.1, 6000)  # about -18 dBFS
+
+
+class Endpoint(unittest.TestCase):
+    def feed(self, end, frames):
+        return [end.feed(C.level_dbfs(f), len(f) / P.BYTES_PER_SECOND) for f in frames]
+
+    def test_a_pause_after_speech(self):
+        end = C.Endpointer(1.2)
+        self.assertFalse(any(self.feed(end, [QUIET] * 5 + [SPEECH] * 10)))
+        self.assertTrue(end.heard)
+        done = self.feed(end, [QUIET] * 12)
+        self.assertEqual(done.index(True), 11, "after 1.2 s of quiet, not before")
+
+    def test_a_short_pause_does_not_end_it(self):
+        end = C.Endpointer(1.2)
+        self.assertFalse(any(self.feed(end, [SPEECH] * 5 + [QUIET] * 8 + [SPEECH] * 5 + [QUIET] * 8)))
+
+    def test_a_click_is_no_speech(self):
+        end = C.Endpointer(1.2)
+        self.assertFalse(any(self.feed(end, [QUIET] * 3 + [SPEECH] + [QUIET] * 30)))
+        self.assertFalse(end.heard)
+
+    def test_speaking_from_the_first_frame(self):
+        end = C.Endpointer(0.8)
+        done = self.feed(end, [SPEECH] * 10 + [QUIET] * 8)
+        self.assertTrue(end.heard and done[-1])
+
+    def test_a_noisy_room_is_no_speech_for_long(self):
+        hum = tone(0.1, 900)  # about -31 dBFS, all the time
+        end = C.Endpointer(1.2)
+        self.feed(end, [hum] * 60)
+        before = end.heard
+        self.assertGreater(end.floor, -40, "the floor crept up to the hum")
+        end2 = C.Endpointer(1.2)
+        self.feed(end2, [QUIET] * 3)
+        self.assertFalse(any(self.feed(end2, [tone(0.1, 25)] * 20)), "a bit above silence is no speech")
+        self.assertIsInstance(before, bool)
+
+
+class Tapped(Base):
+    def setUp(self):
+        super().setUp()
+        self.values.update(voiceMode="auto", voiceSilence="0.8")
+
+    def frames(self, uid, *chunks):
+        seq = self.core._utt.next_seq if self.core._utt else 0
+        for chunk in chunks:
+            self.core.audio(uid, seq, chunk)
+            seq += 1
+        return seq
+
+    def test_ends_at_a_pause(self):
+        self.core.hotkey("down")
+        self.core.hotkey("up")
+        uid = self.link.sent[-1]["id"]
+        self.assertEqual(self.phase(), "recording", "letting go does not end it")
+        sent = self.frames(uid, *([QUIET] * 3 + [SPEECH] * 10 + [QUIET] * 8))
+        self.assertEqual(self.link.sent[-1], {"type": "rec.stop", "id": uid})
+        self.core.rec_ended(uid, sent)
+        self.assertEqual(len(self.engine.calls), 1)
+        self.assertEqual(self.of("result")[-1]["id"], uid)
+
+    def test_tapped_again_ends_it_at_once(self):
+        self.core.button("down")
+        uid = self.link.sent[-1]["id"]
+        self.frames(uid, *[SPEECH] * 4)
+        self.core.button("up")
+        self.core.button("down")
+        self.assertEqual((self.phase(), self.link.sent[-1]), ("stopping", {"type": "rec.stop", "id": uid}))
+
+    def test_nothing_said(self):
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        sent = self.frames(uid, *[QUIET] * int(C.NO_SPEECH * 10))
+        self.assertEqual(self.link.sent[-1], {"type": "rec.stop", "id": uid}, "it does not wait for ever")
+        self.core.rec_ended(uid, sent)
+        self.assertEqual(self.of("notice")[-1]["code"], "nothing_heard")
+        self.assertEqual(self.engine.calls, [], "nothing to transcribe")
+
+    def test_the_pause_is_a_setting(self):
+        self.values["voiceSilence"] = "3"
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        self.frames(uid, *([SPEECH] * 5 + [QUIET] * 25))
+        self.assertEqual(self.phase(), "recording", "2.5 s of quiet is not 3")
+        self.frames(uid, *[QUIET] * 5)
+        self.assertEqual(self.phase(), "stopping")
+
+    def test_held_mode_is_unchanged(self):
+        self.values["voiceMode"] = "hold"
+        self.core.hotkey("down")
+        uid = self.link.sent[-1]["id"]
+        self.frames(uid, *([SPEECH] * 5 + [QUIET] * 30))
+        self.assertEqual(self.phase(), "recording", "no pause ends a held recording")
+
+
+class Sending(Base):
+    def test_direct_does_not_bring_the_window_up(self):
+        self.values["voiceSend"] = "direct"
+        self.record(1.0)
+        self.assertNotIn("focus", self.link.kinds())
+        self.assertEqual(self.of("state")[-1]["send"], "direct", "the window knows to send at once")
+
+    def test_the_bridge_chooses_the_microphone(self):
+        self.core.choose_device("Mikrofon (DGM20 USB Microphone)")
+        self.core.choose_device("")
+        self.assertEqual(self.stored, [{"voiceMicrophone": "Mikrofon (DGM20 USB Microphone)"}, {"voiceMicrophone": None}])
+        self.values["voice"] = "off"
+        self.core.choose_device("X")
+        self.assertEqual(len(self.stored), 2, "not while voice input is off")
 
 
 class Level(unittest.TestCase):
