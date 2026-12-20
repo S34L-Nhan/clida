@@ -538,13 +538,19 @@ class VoiceCore:
         self._flush()
         if not smooth:
             return
+        began = time.monotonic()
         try:
             self._tell(P.message("cleaned", id=utt.id, text=self._cleaner.claude(text, language)))
+            outcome = "smoothed"
         except CleanupError as e:
             self._tell(P.message("cleaned", id=utt.id, failed=str(e)))
+            outcome = f"not smoothed: {e}"  # the reason names no text
         except Exception as e:
             traceback.print_exc()
             self._tell(P.message("cleaned", id=utt.id, failed=str(e)))
+            outcome = f"failed: {type(e).__name__}"
+        if (HOME / "diag").exists():
+            print(f"clida voice: Claude {outcome}, {time.monotonic() - began:.1f} s", file=sys.stderr, flush=True)
 
     def _tell(self, event: dict):
         with self._lock:

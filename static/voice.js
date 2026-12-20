@@ -23,6 +23,7 @@ const voice = {
   ui: null,
 };
 const COUNTDOWN = 3;  // seconds
+const SMOOTH_WAIT = 5000;  // ms Enter waits for Claude's version before sending the text as it is
 const DIRECT_WAIT = 40000;  // ms to wait for Claude's smoothing before sending without it
 
 export function initVoice(deps) {
@@ -275,10 +276,7 @@ function build() {
 
   const preview = el('section', 'voice-preview');
   preview.hidden = true;
-  preview.addEventListener('pointerdown', () => {  // a click: the user takes over
-    stopCountdown();
-    if (voice.preview) voice.preview.touched = true;
-  }, true);
+  preview.addEventListener('pointerdown', stopCountdown, true);  // a click: the user takes over
   preview.setAttribute('aria-labelledby', 'voice-preview-title');
   const head = el('header', 'voice-preview-head');
   const heading = el('h2', '');
@@ -289,7 +287,11 @@ function build() {
   const area = el('textarea', 'voice-text');
   area.rows = 3;
   area.spellcheck = true;
-  area.oninput = () => grow(area);
+  area.oninput = () => {
+    grow(area);
+    if (voice.preview) voice.preview.touched = true;  // edited: Claude's version no longer replaces it
+    cancelWaiting();
+  };
   area.onkeydown = previewKeys;
   const raw = el('details', 'voice-raw');
   const rawSummary = el('summary', '');
@@ -460,13 +462,18 @@ function cleaned(msg) {
     grow(area);
   } else preview.note = t('voice.smoothedEdited');
   status();
+  if (smoothedNow && voice.waiting) {
+    sendWaiting();  // Enter was pressed while Claude smoothed
+    return;
+  }
   if (smoothedNow && voice.state?.send === 'countdown' && !voice.countdown && !preview.touched) startCountdown();
 }
 
 function status() {
   const preview = voice.preview;
   const counting = voice.countdown && t('voice.countdown', { n: voice.countdown.left });
-  voice.ui.state.textContent = preview?.pending ? t('voice.smoothing') : counting || preview?.note || '';
+  voice.ui.state.textContent = voice.waiting ? t('voice.sendWhenSmoothed')
+    : preview?.pending ? t('voice.smoothing') : counting || preview?.note || '';
 }
 
 // Which chat the text goes to: the one shown now.
@@ -479,10 +486,7 @@ function target() {
 
 function previewKeys(ev) {
   ev.stopPropagation();  // text, not the window's shortcuts
-  if (ev.key !== 'Enter' && ev.key !== 'Escape') {
-    stopCountdown();  // typing: the user takes over
-    if (voice.preview) voice.preview.touched = true;
-  }
+  if (ev.key !== 'Enter' && ev.key !== 'Escape') stopCountdown();  // typing: the user takes over
   if (ev.key === 'Escape') {
     ev.preventDefault();
     closePreview();
@@ -492,7 +496,35 @@ function previewKeys(ev) {
   }
 }
 
-async function deliver(submit) {
+// Sent while Claude still smooths it (and the text was not edited): Claude's version goes, as soon as
+// it is there, or after SMOOTH_WAIT the text as it is.
+function deliver(submit) {
+  const preview = voice.preview;
+  if (preview?.pending && !preview.touched && lent.activeTab()) {
+    cancelWaiting();
+    voice.waiting = { submit, timer: setTimeout(() => sendWaiting(), SMOOTH_WAIT) };
+    status();
+    return;
+  }
+  return deliverNow(submit);
+}
+
+function sendWaiting() {
+  const waiting = voice.waiting;
+  if (!waiting) return;
+  clearTimeout(waiting.timer);
+  voice.waiting = null;
+  deliverNow(waiting.submit);
+}
+
+function cancelWaiting() {
+  if (!voice.waiting) return;
+  clearTimeout(voice.waiting.timer);
+  voice.waiting = null;
+  status();
+}
+
+async function deliverNow(submit) {
   const text = voice.ui.area.value.trim();
   if (!text) {
     closePreview();
@@ -509,6 +541,7 @@ async function deliver(submit) {
 
 function closePreview() {
   stopCountdown();
+  cancelWaiting();
   voice.preview = null;
   if (!voice.ui) return;
   voice.ui.preview.hidden = true;

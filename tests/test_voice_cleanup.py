@@ -83,6 +83,17 @@ class Plausible(unittest.TestCase):
                                           "Kontrolliere sämtliche Prüfungen innerhalb Komponente Sprache, berichte Probleme."),
                         "rephrased")
 
+    def test_a_self_correction_is_a_cleanup(self):
+        # The fourth test round: a right answer was refused as "rephrased" (benenn/Benenne, old_Test.py).
+        before = "Läscht die Datei Test.py, nein, warte, benenn sie nur um in old, unterstrich Test.py"
+        self.assertEqual(cleanup.plausible(before, "Benenne die Datei Test.py nur um in old_Test.py."), "")
+        self.assertEqual(cleanup.plausible("Setze das Timeout auf 30 Sekunden, äh, nein, auf 60 Sekunden",
+                                           "Setze das Timeout auf 60 Sekunden."), "")
+
+    def test_the_prompt_shows_self_corrections(self):
+        self.assertIn("nein warte", cleanup.SYSTEM_PROMPT)
+        self.assertIn("A \"nein\" that is part of the message stays", cleanup.SYSTEM_PROMPT)
+
     def test_wrapping(self):
         self.assertEqual(cleanup.strip_wrapping("<transcript>\nHallo.\n</transcript>"), "Hallo.")
         self.assertEqual(cleanup.strip_wrapping('"Hallo."'), "Hallo.")
