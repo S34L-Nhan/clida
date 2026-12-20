@@ -48,7 +48,8 @@ WORKER = textwrap.dedent("""\
         if mode == "fail":
             say({"id": int(uid), "ok": False, "error": "whisper_full failed"}); continue
         lang = "de" if language == b"auto" else language.decode()
-        odds = {"p": {"de": 0.7, "en": 0.3}} if language == b"auto" else {}
+        by = args.get("--detect-model", "main").rsplit("/", 1)[-1]
+        odds = {"p": {"de": 0.7, "en": 0.3, "by": by}} if language == b"auto" else {}
         say({"id": int(uid), "ok": True, "text": f" {len(pcm)} bytes, {prompt}, call {n}", "language": lang, "ms": 5, **odds})
 """)
 
@@ -79,10 +80,16 @@ class Requests(Base):
     def test_transcribe(self):
         result = self.engine.transcribe(PCM, "auto", "CLIDA, WSL")
         self.assertEqual(result, {"text": f" {len(PCM)} bytes, CLIDA, WSL, call 1", "language": "de", "ms": 5,
-                                  "p": {"de": 0.7, "en": 0.3}, "p_full": None})
+                                  "p": {"de": 0.7, "en": 0.3, "by": "main"}})
         self.assertEqual(self.engine.transcribe(PCM, "en", "")["text"], f" {len(PCM)} bytes, , call 2",
                          "the same worker: the model stays loaded")
         self.assertTrue(self.engine.status()["running"])
+
+    def test_the_language_model_when_there(self):
+        (self.models / E.DETECT[0]).write_text("detector")
+        self.assertTrue(self.engine.status()["detector"])
+        self.assertEqual(self.engine.transcribe(PCM, "auto")["p"]["by"], E.DETECT[0])
+        self.assertEqual(self.engine.missing(), [], "optional: without it the model that transcribes tells the language")
 
     def test_odd_bytes_and_long_prompts_are_cut(self):
         result = self.engine.transcribe(PCM + b"\x01", "de", "ä" * 5000)

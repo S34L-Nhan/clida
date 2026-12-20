@@ -4,8 +4,8 @@ clida voice status
 install builds what voice input needs, on this machine, into ~/.clida/voice:
 1. whisper.cpp, as source at a fixed tag whose commit is checked, built with cmake for this CPU (on a
    Mac with Metal), together with CLIDA's worker (native/worker.cpp);
-2. the model the settings name (or --model) and the VAD model, from Hugging Face at a fixed revision,
-   checked by SHA-256;
+2. the model the settings name (or --model), the VAD model and the small model that tells German from
+   English, from Hugging Face at a fixed revision, checked by SHA-256;
 3. the host bridge for the platform the window runs on (launch.py; Windows so far, compiled in WSL with
    MinGW-w64).
 Nothing of it goes into the repository or a package: each machine fetches its own (see
@@ -153,6 +153,7 @@ def install(model: str, bridge: bool) -> int:
         build_worker()
         say("2. Models")
         download(engine.vad_url(), engine.MODELS_DIR / engine.VAD[0], engine.VAD[1], engine.VAD[2])
+        download(engine.detect_url(), engine.MODELS_DIR / engine.DETECT[0], engine.DETECT[1], engine.DETECT[2])
         name, sha, size = engine.MODELS[model]
         download(engine.model_url(model), engine.MODELS_DIR / name, sha, size)
         say("3. Host bridge")
@@ -179,6 +180,7 @@ def status() -> int:
         ("worker", str(engine.BIN) if os.access(engine.BIN, os.X_OK) else "not built"),
         ("model", f"{check.model_name()} " + ("there" if (engine.MODELS_DIR / engine.MODELS[check.model_name()][0]).is_file() else "missing")),
         ("VAD model", "there" if (engine.MODELS_DIR / engine.VAD[0]).is_file() else "missing"),
+        ("language", "base there" if (engine.MODELS_DIR / engine.DETECT[0]).is_file() else "base missing (slower)"),
         ("host bridge", ("built" if launch.built() else "not built") if launch.supported() else "none for this platform yet"),
     ]
     for key, value in rows:

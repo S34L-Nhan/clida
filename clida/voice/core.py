@@ -521,7 +521,7 @@ class VoiceCore:
             ordered = sorted(db for _, db in utt.levels) or [-120.0]
             print(f"clida voice: {utt.seconds:.1f} s, kept {start / P.BYTES_PER_SECOND:.1f}-{end / P.BYTES_PER_SECOND:.1f} s, "
                   f"noise {ordered[len(ordered) // 20]:.0f} dBFS, loudest {ordered[-1]:.0f} dBFS, asked {language}, "
-                  f"heard {heard.get('language')} {heard.get('p')} full {heard.get('p_full')}, {heard.get('ms')} ms",
+                  f"heard {heard.get('language')} {heard.get('p')}, {heard.get('ms')} ms",
                   file=sys.stderr, flush=True)
         language = heard.get("language") or language
         if not raw or self._cleaner.hallucination(raw):

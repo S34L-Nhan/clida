@@ -18,7 +18,7 @@ Fetched and built on the machine that uses it, at fixed versions; nothing of it 
 | What | Version | From | License |
 |---|---|---|---|
 | whisper.cpp (with ggml), compiled into `clida-whisper` | v1.9.6, commit `96ec4d9823e9` | github.com/ggml-org/whisper.cpp | MIT, © 2023-2026 The ggml authors |
-| Whisper models (`ggml-small-q5_1.bin`, `ggml-medium-q5_0.bin`, `ggml-large-v3-turbo-q5_0.bin`) | revision `5359861c739e` | huggingface.co/ggerganov/whisper.cpp | MIT (OpenAI's Whisper weights, MIT, converted for whisper.cpp) |
+| Whisper models (`ggml-small-q5_1.bin`, `ggml-medium-q5_0.bin`, `ggml-large-v3-turbo-q5_0.bin`; `ggml-base-q5_1.bin` to tell the language) | revision `5359861c739e` | huggingface.co/ggerganov/whisper.cpp | MIT (OpenAI's Whisper weights, MIT, converted for whisper.cpp) |
 | Silero VAD model (`ggml-silero-v6.2.0.bin`) | revision `9ffd54a1e1ee` | huggingface.co/ggml-org/whisper-vad | MIT |
 
 whisper.cpp is built without its optional parts (no FFmpeg, no SDL, no curl, no CUDA). `clida-whisper` contains whisper.cpp and ggml, and uses the system's C and C++ runtime and OpenMP (`libgomp`: GPL-3.0 with the GCC Runtime Library Exception, which allows that). Each download is checked against its SHA-256 (`clida/voice/engine.py`), the source against its commit (`clida/voice/install.py`).

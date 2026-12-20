@@ -9,7 +9,7 @@ Off by default, and experimental. Windows (CLIDA on WSL) only, so far.
 ## Setting it up
 
 1. The tools to build whisper.cpp and the bridge, once: `sudo apt install cmake g++ git mingw-w64` (on a Mac: `xcode-select --install` and `brew install cmake`).
-2. `clida voice install`. It fetches whisper.cpp at a fixed version and builds it for this machine's CPU, downloads the model the settings name (`small` at first, 190 MB) and the voice detection model (1 MB), and builds the Windows bridge. A few minutes; running it again only does what is missing. `clida voice install --model turbo` fetches another model; `clida voice status` shows what is there.
+2. `clida voice install`. It fetches whisper.cpp at a fixed version and builds it for this machine's CPU, downloads the model the settings name (`small` at first, 190 MB), the voice detection model (1 MB) and a small model that tells German from English (`base`, 60 MB), and builds the Windows bridge. A few minutes; running it again only does what is missing. `clida voice install --model turbo` fetches another model; `clida voice status` shows what is there.
 3. In CLIDA: *Settings › Features › Spracheingabe* (voice input) on. The bridge starts by itself, and its microphone icon appears in the notification area: green when it is ready.
 
 If Windows denies the microphone, CLIDA says so: allow it in *Settings › Privacy & security › Microphone › Let desktop apps access your microphone*.
@@ -70,15 +70,17 @@ With the feature *Diktat von Claude glätten* on, Claude (Haiku, `claude -p` wit
 
 ## Models
 
-Measured on a Ryzen 5 7600X (6 cores) in WSL, for 5.7 s of German speech:
+Measured on a Ryzen 5 7600X (6 cores) in WSL, for 5.7 s of German speech. *Automatisch* adds the language model's 0.6 s (measured with `small`, the same for the others):
 
 | Model | Language automatic | Language fixed | Memory | Download |
 |---|---|---|---|---|
-| `small` (default) | 1.3 s | 0.8 s | 390 MB | 190 MB |
-| `medium` | 3.7 s | 2.3 s | 970 MB | 540 MB |
-| `turbo` (large-v3-turbo) | 5.8 s | 3.6 s | 720 MB | 575 MB |
+| `small` (default) | 1.1–1.3 s | 0.8 s | 390 MB | 190 MB |
+| `medium` | about 2.9 s | 2.3 s | 970 MB | 540 MB |
+| `turbo` (large-v3-turbo) | about 4.2 s | 3.6 s | 720 MB | 575 MB |
 
-Larger models recognize more exactly, names and terms above all. *Automatisch* picks German or English for each dictation; a fixed language saves that step. Words whisper should know (*Wörter, die Whisper kennen soll*: CLIDA, WSL, Jira, …) help it spell them.
+The language model (`base`, 60 MB) takes some 100 MB of memory more.
+
+Larger models recognize more exactly, names and terms above all. *Automatisch* picks German or English for each dictation, which takes about 0.6 s more whatever the model: a small model of its own (`base`) listens to up to 30 s for it. Cut shorter, the decision went wrong for a real voice (German heard as English, and translated); a fixed language saves the step. Words whisper should know (*Wörter, die Whisper kennen soll*: CLIDA, WSL, Jira, …) help it spell them.
 
 The model stays loaded while it is used and goes after 30 minutes without a dictation; the next one loads it again (a second or three), while you speak.
 

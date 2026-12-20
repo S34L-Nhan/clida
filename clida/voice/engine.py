@@ -23,7 +23,7 @@ from .core import EngineError, EngineMissing
 BIN = HOME / "bin" / "clida-whisper"
 MODELS_DIR = HOME / "models"
 LOG = HOME / "worker.log"
-DIAG = HOME / "diag"  # while this file is there: the worker also detects with the full window, and the core logs each dictation's figures
+DIAG = HOME / "diag"  # while this file is there, the core logs each dictation's figures (never its text)
 
 # Where the models come from: a fixed revision of each repository on Hugging Face (both MIT), and the
 # SHA-256 of each file, checked after the download (install.py).
@@ -41,6 +41,9 @@ MODELS = {
 # (fixed: less): small 1.3 s (0.8), medium 3.7 s (2.3), turbo 5.8 s (3.6); memory 390, 970, 720 MB.
 DEFAULT_MODEL = "small"
 VAD = ("ggml-silero-v6.2.0.bin", "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987", 885098)
+# Tells German from English, with the full window (native/worker.cpp says why): 0.6 s whatever model
+# transcribes. Without it the transcribing model does it, slower (small: 2.2 s, turbo: far more).
+DETECT = ("ggml-base-q5_1.bin", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59707625)
 
 LOAD_TIMEOUT = 120  # seconds to load a model
 ANSWER_BASE = 30  # seconds a transcription may take, and two more per second of audio
@@ -56,6 +59,11 @@ def threads() -> int:
 def model_url(name: str) -> str:
     repo, revision = MODEL_REPO
     return f"{HF}/{repo}/resolve/{revision}/{MODELS[name][0]}"
+
+
+def detect_url() -> str:
+    repo, revision = MODEL_REPO
+    return f"{HF}/{repo}/resolve/{revision}/{DETECT[0]}"
 
 
 def vad_url() -> str:
@@ -100,7 +108,7 @@ class Engine:
     def status(self) -> dict:
         proc = self._proc
         return {"installed": not self.missing(), "missing": self.missing(), "model": self.model_name(),
-                "running": proc is not None and proc.poll() is None}
+                "detector": (self._models / DETECT[0]).is_file(), "running": proc is not None and proc.poll() is None}
 
     # -- use --------------------------------------------------------------------------------
 
@@ -150,7 +158,7 @@ class Engine:
             if not answer.get("ok"):
                 raise EngineError(str(answer.get("error") or "failed"))
             return {"text": str(answer.get("text") or ""), "language": answer.get("language") or language,
-                    "ms": answer.get("ms"), "p": answer.get("p"), "p_full": answer.get("p_full")}
+                    "ms": answer.get("ms"), "p": answer.get("p")}
 
     def stop(self):
         with self._lock:
@@ -167,8 +175,8 @@ class Engine:
         HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
         argv = [str(self._bin), "--model", str(self._models / MODELS[want][0]),
                 "--vad-model", str(self._models / VAD[0]), "--threads", str(threads())]
-        if DIAG.exists():
-            argv.append("--diag")
+        if (self._models / DETECT[0]).is_file():
+            argv += ["--detect-model", str(self._models / DETECT[0])]
         with open(LOG, "wb") as log:
             self._proc = self._popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                      start_new_session=True)

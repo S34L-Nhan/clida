@@ -10,8 +10,7 @@
 //                       samples of PCM, signed 16-bit little-endian, mono, 16 kHz.
 //                       language: auto (German or English, whichever is likelier), de or en.
 // Its answer, one line: {"id":N,"ok":true,"text":"...","language":"de","ms":123,"p":{"de":0.9,"en":0.1}}
-//                       (p: how German and English it sounded, when the language was "auto"; p_full
-//                       the same with the encoder's full 30 s window, when p was unsure, or --diag)
+//                       (p: how German and English it sounded, when the language was "auto")
 //                  or:   {"id":N,"ok":false,"error":"..."}
 // Q\n ends it, and so does the end of stdin. A request it cannot read ends it too (exit 2): the
 // stream would be out of step; the engine starts it again.
@@ -75,8 +74,8 @@ struct Options {
     std::string vad_model;
     int threads = 4;
     int beam = 0;  // 0: greedy
+    std::string detect_model;  // a small model only for telling the language (see Detector)
     bool fit = true;  // the encoder's window fitted to the recording (see below)
-    bool diag = false;  // also detect the language with the full window, to compare
 };
 
 bool parse_args(int argc, char ** argv, Options & o) {
@@ -88,30 +87,29 @@ bool parse_args(int argc, char ** argv, Options & o) {
         else if (a == "--vad-model" && (v = next())) o.vad_model = v;
         else if (a == "--threads" && (v = next())) o.threads = std::max(1, std::atoi(v));
         else if (a == "--beam" && (v = next())) o.beam = std::max(0, std::atoi(v));
+        else if (a == "--detect-model" && (v = next())) o.detect_model = v;
         else if (a == "--no-fit") o.fit = false;
-        else if (a == "--diag") o.diag = true;
+        else if (a == "--diag") {}  // was: a second detection to compare; the server may still pass it
         else return false;
     }
     return !o.model.empty();
 }
 
-// German or English, whichever the audio sounds more like: whisper's own detection among all its
-// languages takes a German speaker's English for Dutch now and then. It runs first on a state of its
-// own (see main) whose encoder window is short and stays so: the first seconds tell the language,
-// fast. Where that is unsure (a German voice after a moment's quiet came out as de 0.15, en 0.22,
-// and was translated), the full 30 s window decides (there de 0.99), a second or two more.
-constexpr int DETECT_SAMPLES = 16000 * 3;
-constexpr float SURE = 0.6f;
-
+// German or English, whichever the audio sounds more like. whisper's own detection among all its
+// languages takes a German speaker's English for Dutch now and then, so only the two are compared.
+// It needs the encoder's full 30 s window: with a window cut to a few seconds, a real German voice
+// came out as en 0.79 (and was translated), where the full window said de 0.96. The full window is
+// slow on a large model, so a small one does it (base: about 0.6 s); without it, the model that
+// transcribes.
 struct Odds {
     float de = 0, en = 0;
     bool ok = false;
 };
 
-Odds detect_odds(whisper_context * ctx, whisper_state * state, const std::vector<float> & pcm, size_t samples, int threads) {
+Odds detect_odds(whisper_context * ctx, whisper_state * state, const std::vector<float> & pcm, int threads) {
     Odds odds;
-    int n = static_cast<int>(std::min(pcm.size(), samples));
-    if (!state || whisper_pcm_to_mel_with_state(ctx, state, pcm.data(), n, threads) != 0) return odds;
+    int n = static_cast<int>(std::min<size_t>(pcm.size(), 16000 * 30));
+    if (!ctx || !state || whisper_pcm_to_mel_with_state(ctx, state, pcm.data(), n, threads) != 0) return odds;
     std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);
     if (whisper_lang_auto_detect_with_state(ctx, state, 0, threads, probs.data()) < 0) return odds;
     odds.de = probs[whisper_lang_id("de")];
@@ -124,23 +122,6 @@ std::string odds_json(const Odds & odds) {
     char buf[64];
     std::snprintf(buf, sizeof buf, "{\"de\":%.3f,\"en\":%.3f}", odds.de, odds.en);
     return buf;
-}
-
-// A state whose encoder window is the given one for good: whisper.cpp detects with the window of
-// the state's call before (it takes audio_ctx only after the detection), so one call on a second
-// of silence sets it. That call also loads what the first one loads.
-whisper_state * primed_state(whisper_context * ctx, int threads, int window) {
-    whisper_state * state = whisper_init_state(ctx);
-    if (!state) return nullptr;
-    std::vector<float> silence(16000, 0.0f);
-    whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
-    p.n_threads = threads;
-    p.language = "en";
-    p.no_timestamps = true;
-    p.print_special = p.print_progress = p.print_realtime = p.print_timestamps = false;
-    p.audio_ctx = window;
-    whisper_full_with_state(ctx, state, p, silence.data(), static_cast<int>(silence.size()));
-    return state;
 }
 
 // The encoder's window for pcm: the recording and a little room, or 0 (the full 30 s) for a long one.
@@ -165,11 +146,13 @@ int main(int argc, char ** argv) {
         answer("{\"ready\":false,\"error\":" + json_string("cannot load " + o.model) + "}");
         return 1;
     }
-    // The states the language is detected on: a short window (see primed_state), and the full one
-    // for when that is unsure (a new state has the full window).
-    whisper_state * detect = primed_state(ctx, o.threads, fitted_window(DETECT_SAMPLES));
-    whisper_state * detect_full = whisper_init_state(ctx);
-    answer("{\"ready\":true,\"model\":" + json_string(o.model) + ",\"system\":" +
+    // What tells the language: the small model if given (and loadable), else this one. A state of
+    // its own: a new state reads the full window (the transcription's state has its window cut).
+    whisper_context * lid = o.detect_model.empty() ? nullptr
+                          : whisper_init_from_file_with_params(o.detect_model.c_str(), cparams);
+    whisper_state * detect = whisper_init_state(lid ? lid : ctx);
+    answer("{\"ready\":true,\"model\":" + json_string(o.model) + ",\"detect\":" +
+           json_string(lid ? o.detect_model : o.model) + ",\"system\":" +
            json_string(whisper_print_system_info()) + "}");
 
     std::string line;
@@ -201,14 +184,9 @@ int main(int argc, char ** argv) {
 
         std::string odds_text;
         if (language == "auto") {
-            Odds odds = detect_odds(ctx, detect, pcm, DETECT_SAMPLES, o.threads);
-            bool sure = odds.ok && std::max(odds.de, odds.en) >= SURE;
-            Odds full;
-            if (!sure || o.diag) full = detect_odds(ctx, detect_full, pcm, 16000 * 30, o.threads);
-            const Odds & use = !sure && full.ok ? full : odds;
-            language = use.ok && use.en > use.de ? "en" : "de";
+            Odds odds = detect_odds(lid ? lid : ctx, detect, pcm, o.threads);
+            language = odds.ok && odds.en > odds.de ? "en" : "de";
             odds_text = ",\"p\":" + odds_json(odds);
-            if (full.ok) odds_text += ",\"p_full\":" + odds_json(full);
         }
 
         whisper_full_params p = whisper_full_default_params(o.beam > 0 ? WHISPER_SAMPLING_BEAM_SEARCH
@@ -244,7 +222,7 @@ int main(int argc, char ** argv) {
                ",\"language\":" + json_string(language) + ",\"ms\":" + std::to_string(ms) + odds_text + "}");
     }
     if (detect) whisper_free_state(detect);
-    if (detect_full) whisper_free_state(detect_full);
+    if (lid) whisper_free(lid);
     whisper_free(ctx);
     return 0;
 }
