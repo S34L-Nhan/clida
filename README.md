@@ -77,6 +77,29 @@ The bar under the chat's header shows the branch and what is not committed yet. 
 
 The start page shows what was done with Claude on which day, for the daily standup: a calendar shaded by the prompts of each day, the month in figures, and the chats of a day with their prompts, tickets and cost. *Sum up with Claude* turns the day into a few bullet points; *Copy list* copies its chats. [More on the start page](docs/features.md#start-page)
 
+### In your colors
+
+Besides light, dark and *System* (light or dark as the operating system is), there are eight more color themes, here with the same chat as above. The terminal takes the theme's colors too; set the CLI's own theme once with `/theme` to *Auto (match terminal)*. [More on appearance](docs/settings.md#appearance)
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/theme-solarized-light.png" alt="The same chat in Solarized Light"><br><sub>Solarized Light</sub></td>
+    <td align="center"><img src="docs/screenshots/theme-solarized-dark.png" alt="The same chat in Solarized Dark"><br><sub>Solarized Dark</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/theme-catppuccin-latte.png" alt="The same chat in Catppuccin Latte"><br><sub>Catppuccin Latte</sub></td>
+    <td align="center"><img src="docs/screenshots/theme-catppuccin-mocha.png" alt="The same chat in Catppuccin Mocha"><br><sub>Catppuccin Mocha</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/theme-nord.png" alt="The same chat in Nord"><br><sub>Nord</sub></td>
+    <td align="center"><img src="docs/screenshots/theme-dracula.png" alt="The same chat in Dracula"><br><sub>Dracula</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/theme-gruvbox-dark.png" alt="The same chat in Gruvbox Dark"><br><sub>Gruvbox Dark</sub></td>
+    <td align="center"><img src="docs/screenshots/theme-tokyo-night.png" alt="The same chat in Tokyo Night"><br><sub>Tokyo Night</sub></td>
+  </tr>
+</table>
+
 ## Features at a glance
 
 | Feature | What it does |
@@ -93,7 +116,7 @@ The start page shows what was done with Claude on which day, for the daily stand
 | **[Notes](docs/features.md#notes)** | Private notes on a chat or on a message. Claude never sees them. |
 | **[Working state](docs/working-state.md)** | Claude keeps a short file on where the work stands, and gets it back after each compaction. |
 | **[Attachments](docs/features.md#attachments)** | Paste screenshots, drop files or folders on the terminal. |
-| **[Color themes](docs/settings.md#appearance)** | System, light and dark, and Solarized, Catppuccin, Nord, Dracula, Gruvbox and Tokyo Night; the terminal takes the theme's colors too. How strongly diffs are tinted, from subtle to vivid. |
+| **[Color themes](docs/settings.md#appearance)** | System, light and dark, and Solarized, Catppuccin, Nord, Dracula, Gruvbox and Tokyo Night ([pictures](#in-your-colors)); the terminal takes the theme's colors too. How strongly diffs are tinted, from subtle to vivid. |
 | **[Voice input](docs/voice.md)** | Dictate to a chat: tap a hotkey that works anywhere in Windows (or a chat's microphone button), speak, pause. whisper.cpp recognizes German and English on this machine; rules take out *äh* and stutters and put your own terms right, Claude smooths the rest and resolves "no, wait" if you want. Then a preview to check, a countdown, or straight into the chat. Choose the microphone; a calibration from sentences read aloud proposes pause, model and terms. Off by default, experimental. |
 | **[Settings](docs/settings.md)** | One window: the areas on the left with their categories, modules that open and close, and one search over all settings, shortcuts and connectors. Language, notifications, appearance, compaction and voice input. Every feature beyond the core can be switched off. |
 
