@@ -200,6 +200,10 @@ class Handshake(Base):
         client.send({"type": "rec.started", "id": "seven"})
         self.assertIsNone(client.recv())
         self.assertEqual(client.close_code, P.CLOSE_PROTOCOL)
+        # The close frame goes out first, the bridge is let go of after it: wait for that.
+        deadline = time.monotonic() + 3
+        while self.desk.voice.bridge_connected() and time.monotonic() < deadline:
+            time.sleep(0.02)
         self.assertFalse(self.desk.voice.bridge_connected())
 
     def test_unknown_types_are_fine(self):
