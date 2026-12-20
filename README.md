@@ -30,7 +30,7 @@
 - **Many chats at once.** Every session has its own tab and keeps running when the tab is closed. A dot shows which one works, which waits for you and which is done.
 - **See what a chat changed.** Its files, as a merge request would show them, with git's state of each. Comment on lines for Claude, then commit and push from the same view.
 - **Nothing gets lost.** Chats outlive the CLI's cleanup, and Claude keeps a working state that survives each compaction of the context.
-- **Less typing.** Options, open questions and review findings in Claude's answer become buttons and fields.
+- **Less typing.** Options, open questions and review findings in Claude's answer become buttons and fields. Or dictate: tap a hotkey anywhere in Windows and speak, and whisper.cpp turns it into text on this machine (experimental).
 
 The interface is in German (default) or English.
 
@@ -44,6 +44,8 @@ clida
 ```
 
 `install.sh` puts `clida` into `~/.local/bin`, fetches the frontend libraries (installing npm if it is missing) and offers a desktop shortcut. It is safe to run again.
+
+Voice input is installed on its own, with a few build tools more: see [Voice input](docs/voice.md#setting-it-up).
 
 ## A short tour
 
@@ -91,8 +93,8 @@ The start page shows what was done with Claude on which day, for the daily stand
 | **[Notes](docs/features.md#notes)** | Private notes on a chat or on a message. Claude never sees them. |
 | **[Working state](docs/working-state.md)** | Claude keeps a short file on where the work stands, and gets it back after each compaction. |
 | **[Attachments](docs/features.md#attachments)** | Paste screenshots, drop files or folders on the terminal. |
-| **[Voice input](docs/voice.md)** | Dictate to a chat with a hotkey that works anywhere in Windows, or a chat's microphone button. whisper.cpp recognizes German and English on this machine; rules take out *äh* and stutters, Claude smooths the rest if you want; a preview to check and edit before it is sent. Off by default, experimental. |
-| **[Settings](docs/settings.md)** | Language, notifications, color themes, diff colors and compaction. Every feature beyond the core can be switched off. Connectors and keyboard shortcuts. |
+| **[Voice input](docs/voice.md)** | Dictate to a chat: tap a hotkey that works anywhere in Windows (or a chat's microphone button), speak, pause. whisper.cpp recognizes German and English on this machine; rules take out *äh* and stutters and put your own terms right, Claude smooths the rest and resolves "no, wait" if you want. Then a preview to check, a countdown, or straight into the chat. Choose the microphone; a calibration from sentences read aloud proposes pause, model and terms. Off by default, experimental. |
+| **[Settings](docs/settings.md)** | One window: the areas on the left with their categories, modules that open and close, and one search over all settings, shortcuts and connectors. Language, notifications, color themes, diff colors, compaction and voice input. Every feature beyond the core can be switched off. |
 
 ## Commands
 
@@ -108,6 +110,7 @@ clida serve      # run the server in the foreground with logs
 clida url        # a one-time login link (60 s) for another browser
 clida shortcut   # create the desktop shortcut again
 clida voice install   # build whisper.cpp and the voice bridge, fetch the model (see Voice input)
+clida voice status    # what voice input has installed, and what is out of date
 ```
 
 `clida update` always pulls the branch clida is on: `main` after the install, `dev` after `clida dev`. `clida dev` and `clida main` only switch, to the branch as this checkout has it, and say when origin has newer commits for `clida update` to pull. Both refuse while `~/clida` has changes not committed.
@@ -129,6 +132,7 @@ The defaults; CLIDA's own can be changed in the settings (see [Settings](docs/se
 | F2 | F2 | Rename the selected chat or tab |
 | F5 | F5 | Reload the window (open notes are saved first) |
 | Middle-click a tab | Middle-click a tab | Close it |
+| Ctrl+Alt+Space | – | Dictate, anywhere in Windows (with voice input on) |
 
 Tabs can be reordered by dragging. Browser shortcuts that make no sense in an app (print, save, history, back/forward, developer tools) are switched off outside the terminal; in the terminal those keys go to the CLI as usual.
 
@@ -138,6 +142,7 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
 - On WSL with NAT networking, Windows reaches CLIDA through WSL's localhost relay, which sometimes hangs. CLIDA detects this and says so; `wsl --shutdown` fixes it. Mirrored networking (`networkingMode=mirrored` in `.wslconfig`) avoids the relay.
 - Dropped files are copies, so Claude's edits to them do not reach the original. For project files, use `@` in the CLI.
 - macOS support has only been tested in a simulation, not on a real Mac.
+- Voice input works on Windows (CLIDA on WSL) only so far; the macOS bridge is still to come ([bridge/macos](bridge/macos/README.md)).
 
 ## Documentation
 
@@ -145,8 +150,8 @@ Tabs can be reordered by dragging. Browser shortcuts that make no sense in an ap
 |---|---|
 | [Features](docs/features.md) | Every feature in detail: chats, the history, answering Claude, forks, the changes view, worktrees, merge requests, the start page, notes, attachments |
 | [Working state](docs/working-state.md) | How Claude's notes on the work survive a compaction, and what CLIDA gives each CLI for it |
-| [Settings](docs/settings.md) | Language, themes, compaction, the features you can switch off, connectors, keyboard shortcuts |
-| [Voice input](docs/voice.md) | Dictating to a chat: setting it up, the hotkey, the preview, cleaning, models, privacy |
+| [Settings](docs/settings.md) | The settings window and its search, language, themes, compaction, the features you can switch off, voice input, connectors, keyboard shortcuts |
+| [Voice input](docs/voice.md) | Dictating to a chat: setting it up, the hotkey, sending, the microphone, cleaning, models and terms, calibrating, privacy, when something does not work |
 | [For developers](docs/development.md) | Layout of the code, adding a setting or a feature, security, where CLIDA keeps its data |
 
 ## License

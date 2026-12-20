@@ -14,12 +14,12 @@
   - `commits.py` commits the files ticked in the changes view and pushes their branch.
   - `mrs.py` asks GitLab through glab where a merge request stands, builds the merge requests page (GraphQL), and approves or requests changes.
   - `wtadmin.py` lists all worktrees of a repository and removes done ones, says where a folder stands in git (the bar under a chat's header), and fast-forwards the main checkout.
-  - `connectors.py` lists the accesses of the settings' connectors tab (glab, Git Credential Manager, `claude mcp`) and renews or revokes them through those tools.
+  - `connectors.py` lists the accesses of the settings' connectors area (glab, Git Credential Manager, `claude mcp`) and renews or revokes them through those tools.
   - `keybindings.py` reads and writes the shortcuts: CLIDA's own and the CLI's `~/.claude/keybindings.json`, with the CLI actions the settings list and their defaults.
   - `memory.py` keeps each chat's working state and gives every CLI the arguments for it (`--append-system-prompt`, `--settings` with the hooks and the permission rule). `precompact.py` is the compaction hook, a script of its own run by the CLI, which always exits 0, as exit 2 would stop the compaction; it also holds the one answer to which file a chat uses (`state_key`), which the server and `permit.py`, the `PreToolUse` hook, use too.
   - `journal.py` gathers prompts and cost by day for the start page and builds what a day's summary sends to the CLI; `Desk.journal_summary` in `app.py` runs it.
   - `sorting.py` decides which folder a chat in none goes to: the rules, what goes to Claude for the rest, and reading its answer; `Desk._sort` in `app.py` runs it, for the sidebar's button and in a thread for automatic sorting.
-  - `settings.py` holds every setting with its allowed values and default, and `FEATURES`, the switches of the features tab; `web.py` refuses a switched-off feature's routes (`FEATURE_ROUTES`).
+  - `settings.py` holds every setting with its allowed values and default, and `FEATURES`, the switches of the features area; `web.py` refuses a switched-off feature's routes (`FEATURE_ROUTES`).
   - `library.py` (folders, archive, what sorting decided and which chats the user moved by hand), `notes.py`, `ws.py` (WebSocket for the terminal and voice input).
   - `voice/`: voice input ([Voice input](voice.md)). `protocol.py` is the protocol with the host bridges, `core.py` what happens between a key and a text (held or toggled, limits, events for the window, the calibration's life), `bridge.py` the WebSocket endpoints for the bridge (its own token, proved, not sent) and the window, each with a queue of its own for what goes out, `engine.py` the whisper.cpp worker (`native/worker.cpp`, a process of its own on stdin and stdout), `cleanup.py` the rules and Claude's smoothing, `install.py` `clida voice install`, `launch.py` building and starting the bridge. Only `launch.py` and `install.py` know a platform.
 - `bridge/`: the host bridges, one native program per platform for the hotkey and the microphone ([Bridges](../bridge/README.md), [protocol](../bridge/PROTOCOL.md)). `windows/` is C with the Win32 API only, cross-compiled in WSL with MinGW-w64; its JSON reader and protocol are portable C, which the tests build with sanitizers.
@@ -31,16 +31,16 @@
 ## Adding a setting
 
 1. Allowed values and default in `SCHEMA` (`clida/settings.py`).
-2. Control and effect in `SETTINGS` (`static/app.js`).
+2. Control and effect in `SETTINGS` (`static/app.js`). Each group there is a module of the area *Allgemein* and a category in the bar; the search finds the new setting by its label, hint and choices without more.
 3. Texts in `static/i18n.js`.
 
 A new color theme is one block in `static/themes.css`, its name in `THEMES` (`static/app.js`) and its id in `SCHEMA`.
 
 ## Adding a feature
 
-Not everyone wants every feature, so each one beyond the core gets a switch in the features tab:
+Not everyone wants every feature, so each one beyond the core gets a switch in the features area of the settings:
 
-1. One entry in `FEATURES` (`clida/settings.py`): its default, the group the tab shows it in, `requires` if it does nothing without another feature, `experimental`. **A new feature starts off and experimental.** Once it has proved itself it may default to on, unless it does something on its own, without a click, that costs money, sends data out or changes the CLI: that stays off. The window gets this table from the server; it keeps no copy.
+1. One entry in `FEATURES` (`clida/settings.py`): its default, the group (category) the features area shows it in, `requires` if it does nothing without another feature, `experimental`. **A new feature starts off and experimental.** Once it has proved itself it may default to on, unless it does something on its own, without a click, that costs money, sends data out or changes the CLI: that stays off. The window gets this table from the server; it keeps no copy.
 2. Its routes in `FEATURE_ROUTES` (`clida/web.py`), so the server refuses them while it is off (403, code `feature_off`, naming the feature). Work the server does on its own (a thread, a scan, what a CLI gets at its start) asks `effective()` itself; so does a route that stays open for the rest (`start_terminal`, `connector_action`).
 3. Its controls get the class `f-<name>`, with a line in the block of `[data-off~=…]` in `static/app.css`; what would load data on its own asks `feature('<name>')` first (`static/app.js`).
 4. Its label and hint (`feat.<name>`, `feat.<name>Hint`) in `static/i18n.js`, in both languages, and a row in the table under [Features](settings.md#features) in the settings page. `tests/test_features.py` checks that each feature has its texts, and that each `f-` class has its rule.
