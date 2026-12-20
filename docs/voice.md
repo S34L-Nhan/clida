@@ -9,7 +9,7 @@ Off by default, and experimental. Windows (CLIDA on WSL) only, so far.
 ## Setting it up
 
 1. The tools to build whisper.cpp and the bridge, once: `sudo apt install cmake g++ git mingw-w64` (on a Mac: `xcode-select --install` and `brew install cmake`).
-2. `clida voice install`. It fetches whisper.cpp at a fixed version and builds it for this machine's CPU, downloads the model the settings name (`small` at first, 190 MB), the voice detection model (1 MB) and a small model that tells German from English (`base`, 60 MB), and builds the Windows bridge. A few minutes; running it again only does what is missing. `clida voice install --model turbo` fetches another model; `clida voice status` shows what is there.
+2. `clida voice install`. It fetches whisper.cpp at a fixed version and builds it for this machine's CPU, downloads the model the settings name (`small` at first, 190 MB), the voice detection model (1 MB) and a small model that tells German from English (`base`, 60 MB), and builds the Windows bridge. A few minutes; running it again only does what is missing or out of date. If it has to build the bridge again while one runs, it stops that one and has the running CLIDA start the new one. `clida voice install --model turbo` fetches another model; `clida voice status` shows what is there.
 3. In CLIDA: *Settings › Features › Spracheingabe* (voice input) on. The bridge starts by itself, and its microphone icon appears in the notification area: green when it is ready.
 
 If Windows denies the microphone, CLIDA says so: allow it in *Settings › Privacy & security › Microphone › Let desktop apps access your microphone*.

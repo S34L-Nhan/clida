@@ -14,12 +14,15 @@ THIRD_PARTY_NOTICES.md). Running it again only does what is missing or changed.
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 
+from .. import STATE_DIR
 from ..settings import Settings, effective
 from . import HOME, NATIVE, engine, launch
 
@@ -152,6 +155,37 @@ def fetch_model(model: str, progress=None):
     download(engine.model_url(model), engine.MODELS_DIR / name, sha, size, progress)
 
 
+def restart_bridge(wait: float = 10.0) -> str:
+    """Building stopped the bridge that ran, and nothing else would start the new one before the next
+    `clida restart`: ask the running CLIDA to. What to tell the user."""
+    port = int(os.environ.get("CLIDA_PORT", 47321))
+    try:
+        token = (STATE_DIR / "token").read_text().strip()
+    except OSError:
+        token = ""
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/voice/bridge", data=b"{}", method="POST",
+                                     headers={"Cookie": f"clida_token={token}", "Content-Type": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never through a proxy
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with opener.open(request, timeout=60) as response:
+                answer = json.load(response)
+        except (OSError, ValueError):
+            return "the bridge that ran was stopped; CLIDA starts the new one with: clida restart"
+        reason = answer.get("reason")
+        if answer.get("started"):
+            return "bridge started again"
+        if reason != "connected" or time.monotonic() > deadline:
+            break
+        time.sleep(0.5)  # the server has not yet noticed that the old bridge is gone
+    if reason == "connected":
+        return "a bridge is connected"
+    if reason == "off":
+        return "voice input is off: no bridge started"
+    return f"the bridge did not start again ({answer.get('message') or reason}): clida restart"
+
+
 def install(model: str, bridge: bool) -> int:
     say("CLIDA voice input: install")
     missing = missing_tools(bridge)
@@ -171,7 +205,13 @@ def install(model: str, bridge: bool) -> int:
         if not bridge:
             say("  skipped (--no-bridge)")
         elif launch.supported():
-            say(f"  built: {launch.build(say)}")
+            if launch.built() and not launch.stale():
+                say(f"  up to date: {launch.windows_home() / launch.EXE}")
+            else:
+                target, stopped = launch.build(say)
+                say(f"  built: {target}")
+                if stopped:
+                    say(f"  {restart_bridge()}")
         else:
             say("  none for this platform yet (bridge/macos/README.md)")
     except (InstallError, OSError, subprocess.SubprocessError) as e:

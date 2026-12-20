@@ -99,13 +99,18 @@ def stale() -> bool:
         return True
 
 
-def stop_running():
-    """End the bridge started from this .exe (not another CLIDA's), so its file can be replaced."""
+def stop_running() -> bool:
+    """End the bridge started from this .exe (not another CLIDA's), so its file can be replaced.
+    Whether one ran: then it is up to the caller to start the new one."""
     env = dict(os.environ, CLIDA_BRIDGE_EXE=_wslpath("-w", str(windows_home() / EXE)))
     env["WSLENV"] = ":".join(filter(None, [env.get("WSLENV"), "CLIDA_BRIDGE_EXE"]))
-    _powershell("Get-Process -Name clida-voice -ErrorAction SilentlyContinue | "
-                "Where-Object { $_.Path -eq $env:CLIDA_BRIDGE_EXE } | Stop-Process -Force", env=env)
+    count = _powershell("$p = @(Get-Process -Name clida-voice -ErrorAction SilentlyContinue | "
+                        "Where-Object { $_.Path -eq $env:CLIDA_BRIDGE_EXE }); $p | Stop-Process -Force; $p.Count",
+                        env=env)
+    if count in ("", "0"):
+        return False
     time.sleep(0.5)
+    return True
 
 
 def _replace(source: Path, target: Path):
@@ -124,9 +129,10 @@ def compiler():
     return shutil.which(CC)
 
 
-def build(say=print):
-    """Compile bridge/windows/*.c into %LOCALAPPDATA%\\clida\\voice-bridge\\clida-voice.exe.
-    Raises OSError with the compiler's messages."""
+def build(say=print) -> tuple:
+    """Compile bridge/windows/*.c into %LOCALAPPDATA%\\clida\\voice-bridge\\clida-voice.exe:
+    (its path, whether a bridge that ran from it was stopped for that). Raises OSError with the
+    compiler's messages."""
     cc = compiler()
     if not cc:
         raise OSError(f"{CC} not found: sudo apt install mingw-w64")
@@ -140,13 +146,12 @@ def build(say=print):
         if done.returncode != 0 or not out.is_file():
             raise OSError("compiling the bridge failed:\n" + (done.stdout + done.stderr).strip()[-4000:])
         target = home / EXE
-        if target.exists():
-            stop_running()
+        stopped = target.exists() and stop_running()
         fresh = home / (EXE + ".new")
         shutil.copyfile(out, fresh)
         _replace(fresh, target)
         (home / STAMP).write_text(sources_digest())
-    return target
+    return target, stopped
 
 
 class Launcher:
